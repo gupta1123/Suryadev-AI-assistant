@@ -49,8 +49,8 @@ test('balance counts only open lines that belong to the invoice', () => {
   assert.equal(accountingFrom(header(), [line({ Customer: '999999' })], [], []).ok, false);
 });
 
-function world(options: { header?: DemoHeader; accounting?: DemoAccounting; problems?: string[]; ok?: boolean } = {}) {
-  const sap = { header: options.header ?? header(), accounting: options.accounting ?? books() };
+function world(options: { header?: DemoHeader; accounting?: DemoAccounting; problems?: string[]; ok?: boolean; phones?: string[] } = {}) {
+  const sap = { header: options.header ?? header(), accounting: options.accounting ?? books(), phones: options.phones ?? ['919000000001'] };
   let clock = Date.parse('2026-12-03T06:00:00Z');
   let state: DemoState = {};
   const sent: { to: string; amount: string }[] = [];
@@ -60,7 +60,7 @@ function world(options: { header?: DemoHeader; accounting?: DemoAccounting; prob
   };
   const reader: DemoSap = {
     headers: async () => new Map([[sap.header.billingDocument, sap.header]]),
-    customer: async () => ({ name: 'Thangam Traders', phones: ['919000000001'] }),
+    customer: async () => ({ name: 'Thangam Traders', phones: sap.phones }),
     accounting: async () => sap.accounting,
   };
   const send: DemoSender = async (input, beforeSend) => {
@@ -69,14 +69,14 @@ function world(options: { header?: DemoHeader; accounting?: DemoAccounting; prob
     return { ok: options.ok ?? true, statusCode: options.ok === false ? 400 : 200, body: {}, ambiguous: false };
   };
   const problems = options.problems ?? [];
-  const service = createDemoService({ problems: () => problems, invoices: ['26ST000046'], recipients: ['919000000001'], teamName: 'Team', sap: () => reader, store, send, now: () => clock });
+  const service = createDemoService({ problems: () => problems, invoices: ['26ST000046'], recipients: ['919000000001', '919000000002'], teamName: 'Team', sap: () => reader, store, send, now: () => clock });
   const pass = async (ms: number) => { clock += ms; await service.tick(); };
   return { service, sap, sent, pass, problems, run: () => state['26ST000046']! };
 }
 
 test('switching on sends at once, then every 15 minutes with no upper limit', async () => {
   const w = world();
-  await w.service.enable('26ST000046', '919000000001', undefined);
+  await w.service.enable('26ST000046', undefined);
   assert.equal(w.sent.length, 1);
   await w.pass(DEMO_INTERVAL_MS - 1000);
   assert.equal(w.sent.length, 1);
@@ -89,7 +89,7 @@ test('switching on sends at once, then every 15 minutes with no upper limit', as
 
 test('two runs at the same moment send one message', async () => {
   const w = world();
-  await w.service.enable('26ST000046', '919000000001', undefined);
+  await w.service.enable('26ST000046', undefined);
   await w.pass(DEMO_INTERVAL_MS);
   await Promise.all([w.service.tick(), w.service.tick()]);
   assert.equal(w.sent.length, 2);
@@ -97,7 +97,7 @@ test('two runs at the same moment send one message', async () => {
 
 test('a manual stop ends the messages', async () => {
   const w = world();
-  await w.service.enable('26ST000046', '919000000001', undefined);
+  await w.service.enable('26ST000046', undefined);
   assert.deepEqual(await w.service.stop(['26ST000046'], { id: 'x', username: 'admin' }), ['26ST000046']);
   await w.pass(DEMO_INTERVAL_MS * 3);
   assert.equal(w.sent.length, 1);
@@ -106,7 +106,7 @@ test('a manual stop ends the messages', async () => {
 
 test('payment in SAP stops the messages within a minute, without waiting for the next one', async () => {
   const w = world();
-  await w.service.enable('26ST000046', '919000000001', undefined);
+  await w.service.enable('26ST000046', undefined);
   w.sap.header = header({ clearing: 'C' });
   await w.pass(61_000);
   assert.equal(w.run().stopped?.reason, 'paid');
@@ -116,7 +116,7 @@ test('payment in SAP stops the messages within a minute, without waiting for the
 
 test('a part payment keeps the reminders on and lowers the amount', async () => {
   const w = world();
-  await w.service.enable('26ST000046', '919000000001', undefined);
+  await w.service.enable('26ST000046', undefined);
   w.sap.header = header({ clearing: 'B' });
   w.sap.accounting = books({ openAmount: 38500 });
   await w.pass(DEMO_INTERVAL_MS);
@@ -126,7 +126,7 @@ test('a part payment keeps the reminders on and lowers the amount', async () => 
 
 test('an SAP problem holds one message and the next one goes out afterwards', async () => {
   const w = world();
-  await w.service.enable('26ST000046', '919000000001', undefined);
+  await w.service.enable('26ST000046', undefined);
   w.sap.accounting = { ok: false, reason: 'timeout' };
   await w.pass(DEMO_INTERVAL_MS);
   assert.equal(w.sent.length, 1);
@@ -138,27 +138,26 @@ test('an SAP problem holds one message and the next one goes out afterwards', as
 
 test('a different customer under the same invoice number never gets a message', async () => {
   const w = world();
-  await w.service.enable('26ST000046', '919000000001', undefined);
+  await w.service.enable('26ST000046', undefined);
   w.sap.header = header({ soldToParty: '510154', clearing: 'C' });
   await w.pass(DEMO_INTERVAL_MS);
   assert.equal(w.sent.length, 1);
   assert.equal(w.run().enabled, true);
 });
 
-test('only team numbers, only the test invoices, and only when the server is ready', async () => {
+test('only the test invoices, and only when the server is ready', async () => {
   const w = world();
-  await assert.rejects(w.service.enable('26ST000046', '919999999999', undefined), /team numbers/);
-  await assert.rejects(w.service.enable('26ST000001', '919000000001', undefined), /test cases/);
+  await assert.rejects(w.service.enable('26ST000001', undefined), /test cases/);
   w.problems.push('WhatsApp reminder sending is off on the server.');
-  await assert.rejects(w.service.enable('26ST000046', '919000000001', undefined), /sending is off/);
+  await assert.rejects(w.service.enable('26ST000046', undefined), /sending is off/);
   assert.equal(w.sent.length, 0);
   const paid = world({ header: header({ clearing: 'C' }) });
-  await assert.rejects(paid.service.enable('26ST000046', '919000000001', undefined), /Fully paid/);
+  await assert.rejects(paid.service.enable('26ST000046', undefined), /Fully paid/);
 });
 
 test('a refused message is recorded and tried again after 15 minutes, not sooner', async () => {
   const w = world({ ok: false });
-  await w.service.enable('26ST000046', '919000000001', undefined);
+  await w.service.enable('26ST000046', undefined);
   await w.pass(60_000);
   assert.equal(w.sent.length, 1);
   assert.equal(w.run().sentCount, 0);
@@ -172,4 +171,21 @@ test('a wrong SAP password is tried once and then never again', async () => {
   assert.equal(attempts.filter((a) => a.status === 'rejected').length, 5);
   await assert.rejects(reader().collection('S', 'E'), /401/);
   assert.equal(calls, 1);
+});
+
+test('the message goes to the number saved in test SAP, and only if it is a team number', async () => {
+  const outsider = world({ phones: ['919999999999'] });
+  await assert.rejects(outsider.service.enable('26ST000046', undefined), /not a team number/);
+  await assert.rejects(world({ phones: [] }).service.enable('26ST000046', undefined), /no phone number/);
+  assert.equal(outsider.sent.length, 0);
+
+  const w = world({ phones: ['919999999999', '919000000002'] });
+  await w.service.enable('26ST000046', undefined);
+  w.sap.phones = ['919000000001'];
+  await w.pass(DEMO_INTERVAL_MS);
+  w.sap.phones = ['919999999999'];
+  await w.pass(DEMO_INTERVAL_MS);
+  assert.deepEqual(w.sent.map((m) => m.to), ['919000000002', '919000000001']);
+  assert.equal(w.run().enabled, true);
+  assert.equal(w.run().log.at(-1)?.kind, 'held');
 });

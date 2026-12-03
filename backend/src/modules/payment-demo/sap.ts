@@ -6,6 +6,7 @@ const BILLING = 'API_BILLING_DOCUMENT_SRV';
 const PARTNER = 'API_BUSINESS_PARTNER';
 const ACCOUNTING = 'API_OPLACCTGDOCITEMCUBE_SRV';
 const ITEMS = 'A_OperationalAcctgDocItemCube';
+const CUSTOMER_FRESH_MS = 60_000;
 
 type Reader = Pick<SapODataClient, 'collection'>;
 
@@ -75,7 +76,8 @@ export function accountingFrom(header: DemoHeader, own: ODataRecord[], reference
 }
 
 export function createDemoSap(billing: () => Reader, accounting: () => Reader): DemoSap {
-  const customers = new Map<string, DemoCustomer>();
+  // Kept briefly: reminders go to the number saved in SAP, so a change there has to be picked up.
+  const customers = new Map<string, { at: number; value: DemoCustomer }>();
   return {
     async headers(invoices) {
       if (!invoices.length) return new Map();
@@ -87,7 +89,7 @@ export function createDemoSap(billing: () => Reader, accounting: () => Reader): 
 
     async customer(customerNumber) {
       const known = customers.get(customerNumber);
-      if (known) return known;
+      if (known && Date.now() - known.at < CUSTOMER_FRESH_MS) return known.value;
       const client = billing();
       const [partner] = await client.collection(PARTNER, 'A_BusinessPartner', { filter: `BusinessPartner eq ${quote(customerNumber)}`, top: 1 });
       const addresses = await client.collection(PARTNER, 'A_BusinessPartnerAddress', { filter: `BusinessPartner eq ${quote(customerNumber)}` });
@@ -100,7 +102,7 @@ export function createDemoSap(billing: () => Reader, accounting: () => Reader): 
         name: text(partner?.BusinessPartnerFullName) || text(partner?.OrganizationBPName1) || customerNumber,
         phones: [...new Set(phones)],
       };
-      if (partner) customers.set(customerNumber, found);
+      if (partner) customers.set(customerNumber, { at: Date.now(), value: found });
       return found;
     },
 

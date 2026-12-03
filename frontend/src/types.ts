@@ -749,8 +749,9 @@ export type PaymentDemoInvoice = {
   owed: number | null;
   dueDate: string | null;
   unlinkedCredit: number;
-  suggestedRecipient: string | null;
-  sapHasPhone: boolean;
+  /** The customer's number in test SAP, which is where reminders go. */
+  recipient: string | null;
+  recipientProblem: string | null;
   run: PaymentDemoRun | null;
 };
 
@@ -759,6 +760,5 @@ export type PaymentDemoOverview = {
   problems: string[];
   sapError: string | null;
   intervalMinutes: number;
-  recipients: Array<{ value: string; label: string }>;
   invoices: PaymentDemoInvoice[];
 };

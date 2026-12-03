@@ -9,7 +9,7 @@ import {
   DEMO_CLAIM_STALE_MS, DEMO_INTERVAL_MS, DEMO_WATCH_MS, headerStop, judge, stoppedRun, withLog,
   type DemoAccounting, type DemoHeader, type DemoRun, type DemoState,
 } from './domain.js';
-import type { DemoSap } from './sap.js';
+import type { DemoCustomer, DemoSap } from './sap.js';
 
 export type DemoStore = {
   read(): Promise<DemoState>;
@@ -23,7 +23,7 @@ export type DemoDependencies = {
   /** Reasons the demo cannot be used yet, in plain words. Empty means ready. */
   problems(): string[];
   invoices: string[];
-  /** Team numbers (digits with country code). Nothing is ever sent anywhere else. */
+  /** Team numbers (digits with country code). A number from test SAP is used only if it is one of these. */
   recipients: string[];
   teamName: string;
   sap(): DemoSap;
@@ -58,6 +58,13 @@ export function createDemoService(deps: DemoDependencies) {
     return { sap, header: found, accounting };
   }
 
+  /** The number reminders go to is the customer's own number in test SAP. Nobody picks it. */
+  function numberFor(customer: DemoCustomer): { to: string } | { to: null; why: string } {
+    const to = customer.phones.find((phone) => deps.recipients.includes(phone));
+    if (to) return { to };
+    return { to: null, why: customer.phones.length ? 'The phone number in test SAP is not a team number' : 'Test SAP has no phone number for this customer' };
+  }
+
   /** Sends the reminder that is due for one invoice, if it should still go out. */
   async function sendDue(invoice: string): Promise<void> {
     const claim = randomUUID();
@@ -84,7 +91,6 @@ export function createDemoService(deps: DemoDependencies) {
     const hold = (detail: string) => mine((current) => withLog({ ...current, claim: null }, { at: iso(), kind: 'held', detail }));
 
     try {
-      if (!deps.recipients.includes(run.recipient)) return void await hold('The chosen number is no longer on the team list');
       const { sap, header, accounting } = await look(invoice);
       if (header && header.soldToParty !== run.customerNumber) {
         return void await hold('SAP now shows a different customer for this invoice number');
@@ -96,8 +102,10 @@ export function createDemoService(deps: DemoDependencies) {
       if (verdict.action === 'wait') return void await hold(verdict.note);
 
       const customer = await sap.customer(header!.soldToParty);
+      const number = numberFor(customer);
+      if (number.to === null) return void await hold(number.why);
       const result = await deps.send({
-        recipient: run.recipient,
+        recipient: number.to,
         customerName: customer.name,
         outstandingAmount: formatInvoiceAmount(verdict.amount),
         billingDocument: invoice,
@@ -109,7 +117,7 @@ export function createDemoService(deps: DemoDependencies) {
         if (deps.problems().length) throw new Error('The test demo was switched off before this message left');
       });
       const at = iso();
-      const to = formatPhone(run.recipient);
+      const to = formatPhone(number.to);
       await finish((current) => {
         const sameRun = current.enabledAt === run.enabledAt;
         if (!sameRun) return current;
@@ -118,7 +126,7 @@ export function createDemoService(deps: DemoDependencies) {
           : result.ambiguous
             ? { at, kind: 'unknown', amount: verdict.amount, detail: `No answer from WhatsApp provider for ${to}; check the phone` }
             : { at, kind: 'failed', amount: verdict.amount, detail: `WhatsApp provider refused the message (HTTP ${result.statusCode})` });
-        return { ...logged, sentCount: logged.sentCount + (result.ok ? 1 : 0), claim: logged.claim?.id === claim ? null : logged.claim };
+        return { ...logged, recipient: number.to, sentCount: logged.sentCount + (result.ok ? 1 : 0), claim: logged.claim?.id === claim ? null : logged.claim };
       });
     } catch (error) {
       await hold(error instanceof Error ? error.message : 'Unknown error');
@@ -166,15 +174,17 @@ export function createDemoService(deps: DemoDependencies) {
     }
   }
 
-  async function enable(invoice: string, recipient: string, actor: DemoActor) {
+  async function enable(invoice: string, actor: DemoActor) {
     assertReady();
     assertInvoice(invoice);
-    if (!deps.recipients.includes(recipient)) throw new HttpError(400, 'Choose one of the team numbers');
     const existing = (await deps.store.read())[invoice];
     if (existing?.enabled) throw new HttpError(409, 'Reminders are already running for this invoice');
-    const { header, accounting } = await look(invoice);
+    const { sap, header, accounting } = await look(invoice);
     const verdict = judge(header, accounting);
     if (verdict.action !== 'send') throw new HttpError(409, `No reminder can start: ${verdict.note}`);
+    const number = numberFor(await sap.customer(header!.soldToParty));
+    if (number.to === null) throw new HttpError(409, `No reminder can start: ${number.why}`);
+    const recipient = number.to;
     const at = iso();
     const by = actor?.username ?? null;
     let started = false;
@@ -240,6 +250,7 @@ export function createDemoService(deps: DemoDependencies) {
       const verdict = sapError
         ? { action: 'wait' as const, payment: 'unknown' as const, note: sapError }
         : judge(header, accounting, run?.enabled ? run.unlinkedBaseline : undefined);
+      const number = header && customer.name ? numberFor(customer) : null;
       return {
         invoiceNumber: invoice,
         invoiceDate: header?.billingDocumentDate ?? null,
@@ -252,8 +263,8 @@ export function createDemoService(deps: DemoDependencies) {
         owed: verdict.action === 'send' ? verdict.amount : verdict.action === 'stop' ? 0 : null,
         dueDate: accounting.ok ? accounting.dueDate : null,
         unlinkedCredit: accounting.ok ? accounting.unlinkedCredit : 0,
-        suggestedRecipient: customer.phones.find((phone) => deps.recipients.includes(phone)) ?? null,
-        sapHasPhone: customer.phones.length > 0,
+        recipient: number?.to ? formatPhone(number.to) : null,
+        recipientProblem: number && number.to === null ? number.why : null,
         run: run && {
           enabled: run.enabled, recipient: formatPhone(run.recipient), nextAt: run.nextAt, sentCount: run.sentCount,
           enabledAt: run.enabledAt, stopped: run.stopped, log: [...run.log].reverse(),
@@ -265,7 +276,6 @@ export function createDemoService(deps: DemoDependencies) {
       problems,
       sapError,
       intervalMinutes: DEMO_INTERVAL_MS / 60_000,
-      recipients: deps.recipients.map((value) => ({ value, label: formatPhone(value) })),
       invoices,
     };
   }

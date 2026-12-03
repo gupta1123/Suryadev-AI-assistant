@@ -31,7 +31,6 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState('');
-  const [chosen, setChosen] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState<PaymentDemoInvoice | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const loading = useRef(false);
@@ -56,11 +55,11 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
     return () => { window.clearInterval(refresh); window.clearInterval(clock); };
   }, [load]);
 
-  async function act(key: string, path: string, body?: unknown) {
+  async function act(key: string, path: string) {
     setBusy(key);
     setActionError('');
     try {
-      await apiRequest(path, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
+      await apiRequest(path, { method: 'POST' });
     } catch (problem) {
       setActionError(toMessage(problem));
     } finally {
@@ -73,8 +72,6 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
 
   const invoices = data?.invoices ?? [];
   const running = invoices.filter((item) => item.run?.enabled);
-  const recipientFor = (item: PaymentDemoInvoice) => chosen[item.invoiceNumber] ?? item.suggestedRecipient ?? '';
-  const labelFor = (value: string) => data?.recipients.find((entry) => entry.value === value)?.label ?? value;
   const every = data?.intervalMinutes ?? 15;
 
   return (
@@ -115,7 +112,6 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
         {invoices.map((item) => {
           const run = item.run;
           const on = Boolean(run?.enabled);
-          const recipient = recipientFor(item);
           return (
             <section className="panel demo-card" key={item.invoiceNumber} aria-label={`Invoice ${item.invoiceNumber}`}>
               <header>
@@ -141,33 +137,27 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
               </dl>
 
               <p className={`demo-note demo-note--${item.action}`}>
-                {item.action === 'stop' ? `No reminder: ${item.note}.` : item.action === 'wait' ? `Held back: ${item.note}.` : `${item.note}.`}
+                {item.action === 'stop' ? 'No reminder: ' : item.action === 'wait' ? 'Held back: ' : ''}{item.note.replace(/\.$/, '')}.
                 {item.unlinkedCredit > 0 && ` This customer also has ${formatCurrency(item.unlinkedCredit)} received but not linked to any invoice.`}
               </p>
 
               <div className="demo-controls">
                 {on ? (
                   <>
-                    <span>Sending to <strong>{run!.recipient}</strong></span>
+                    <span>Sending to <strong>{item.recipient ?? run!.recipient}</strong></span>
                     <button className="button button--danger" type="button" disabled={busy !== ''} onClick={() => void act(item.invoiceNumber, `/payment-demo/${item.invoiceNumber}/stop`)}>
                       <Square size={14} aria-hidden="true" /> Stop reminders
                     </button>
                   </>
-                ) : item.action === 'send' ? (
+                ) : item.action === 'send' && item.recipient ? (
                   <>
-                    <label>
-                      Send to
-                      <select value={recipient} onChange={(event) => setChosen((current) => ({ ...current, [item.invoiceNumber]: event.target.value }))}>
-                        <option value="">Choose a team number</option>
-                        {data!.recipients.map((entry) => (
-                          <option key={entry.value} value={entry.value}>{entry.label}{entry.value === item.suggestedRecipient ? ' (number in test SAP)' : ''}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <button className="button button--primary" type="button" disabled={!data!.ready || !recipient || busy !== ''} onClick={() => setConfirming(item)}>
+                    <span>Sends to <strong>{item.recipient}</strong> <small className="muted-copy">(number saved in test SAP)</small></span>
+                    <button className="button button--primary" type="button" disabled={!data!.ready || busy !== ''} onClick={() => setConfirming(item)}>
                       <Send size={14} aria-hidden="true" /> Switch on reminders
                     </button>
                   </>
+                ) : item.action === 'send' ? (
+                  <span className="muted-copy">{item.recipientProblem ?? 'The phone number could not be read from test SAP'}.</span>
                 ) : (
                   <span className="muted-copy">Reminders cannot be switched on for this invoice.</span>
                 )}
@@ -194,7 +184,7 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
       {confirming && (
         <Modal
           title={`Switch on reminders for ${confirming.invoiceNumber}?`}
-          description={`A real WhatsApp message goes to ${labelFor(recipientFor(confirming))} now, then every ${every} minutes.`}
+          description={`A real WhatsApp message goes to ${confirming.recipient} now, then every ${every} minutes.`}
           onClose={() => setConfirming(null)}
         >
           <ReminderText customerName={confirming.customerName ?? undefined} amount={confirming.owed ?? 0} invoiceNumber={confirming.invoiceNumber} invoiceDate={confirming.invoiceDate} />
@@ -205,7 +195,7 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
               className="button button--primary"
               type="button"
               disabled={busy !== ''}
-              onClick={() => void act(confirming.invoiceNumber, `/payment-demo/${confirming.invoiceNumber}/enable`, { recipient: recipientFor(confirming) })}
+              onClick={() => void act(confirming.invoiceNumber, `/payment-demo/${confirming.invoiceNumber}/enable`)}
             >
               {busy === confirming.invoiceNumber ? 'Sending…' : 'Switch on and send'}
             </button>
