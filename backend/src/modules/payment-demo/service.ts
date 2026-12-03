@@ -1,0 +1,274 @@
+// Switching test reminders on and off, and the 15-minute sending loop. Everything it touches is passed in,
+// so it can be tested without SAP, the database or WhatsApp. It never writes to the live customer,
+// invoice or journey tables: its only storage is the small state object behind `store`.
+import { randomUUID } from 'node:crypto';
+import { HttpError } from '../../lib/http.js';
+import type { Msg91PaymentReminderInput, Msg91SendResult } from '../invoice-delivery/msg91-client.js';
+import { formatInvoiceAmount, formatInvoiceDate, formatPhone } from '../invoice-delivery/policy.js';
+import {
+  DEMO_CLAIM_STALE_MS, DEMO_INTERVAL_MS, DEMO_WATCH_MS, headerStop, judge, stoppedRun, withLog,
+  type DemoAccounting, type DemoHeader, type DemoRun, type DemoState,
+} from './domain.js';
+import type { DemoSap } from './sap.js';
+
+export type DemoStore = {
+  read(): Promise<DemoState>;
+  /** Applies the change atomically and returns the saved state. The change may be applied more than once. */
+  update(change: (state: DemoState) => DemoState): Promise<DemoState>;
+};
+
+export type DemoSender = (input: Msg91PaymentReminderInput, beforeSend: () => Promise<void>) => Promise<Msg91SendResult>;
+
+export type DemoDependencies = {
+  /** Reasons the demo cannot be used yet, in plain words. Empty means ready. */
+  problems(): string[];
+  invoices: string[];
+  /** Team numbers (digits with country code). Nothing is ever sent anywhere else. */
+  recipients: string[];
+  teamName: string;
+  sap(): DemoSap;
+  store: DemoStore;
+  send: DemoSender;
+  now?: () => number;
+  audit?: (action: string, invoice: string, username: string | null) => Promise<void>;
+};
+
+export type DemoActor = { id: string; username: string } | undefined;
+
+export function createDemoService(deps: DemoDependencies) {
+  const now = deps.now ?? Date.now;
+  const iso = (at = now()) => new Date(at).toISOString();
+  const watchedAt = new Map<string, number>();
+  let ticking = false;
+
+  function assertReady() {
+    const problems = deps.problems();
+    if (problems.length) throw new HttpError(409, problems.join(' '));
+  }
+  function assertInvoice(invoice: string) {
+    if (!deps.invoices.includes(invoice)) throw new HttpError(404, 'This invoice is not one of the test cases');
+  }
+
+  async function look(invoice: string, header?: DemoHeader | null) {
+    const sap = deps.sap();
+    const found = header === undefined ? (await sap.headers([invoice])).get(invoice) ?? null : header;
+    const accounting: DemoAccounting = found && !headerStop(found)
+      ? await sap.accounting(found)
+      : { ok: false, reason: 'not needed' };
+    return { sap, header: found, accounting };
+  }
+
+  /** Sends the reminder that is due for one invoice, if it should still go out. */
+  async function sendDue(invoice: string): Promise<void> {
+    const claim = randomUUID();
+    const claimedAt = now();
+    const claimed = await deps.store.update((state) => {
+      const run = state[invoice];
+      if (!run?.enabled || !run.nextAt || Date.parse(run.nextAt) > claimedAt) return state;
+      if (run.claim && claimedAt - Date.parse(run.claim.at) < DEMO_CLAIM_STALE_MS) return state;
+      const interrupted = run.claim
+        ? withLog(run, { at: iso(claimedAt), kind: 'unknown', detail: 'The previous send was interrupted; check the phone' })
+        : run;
+      // The next time is saved before anything is sent, so a restart can never cause a burst of repeats.
+      return { ...state, [invoice]: { ...interrupted, claim: { id: claim, at: iso(claimedAt) }, nextAt: iso(claimedAt + DEMO_INTERVAL_MS) } };
+    });
+    const run = claimed[invoice];
+    if (run?.claim?.id !== claim) return;
+
+    const finish = (change: (current: DemoRun) => DemoRun) => deps.store.update((state) => {
+      const current = state[invoice];
+      return current ? { ...state, [invoice]: change(current) } : state;
+    });
+    // Only the holder of the claim may release it or stop the run; a manual stop or restart wins.
+    const mine = (change: (current: DemoRun) => DemoRun) => finish((current) => (current.claim?.id === claim ? change(current) : current));
+    const hold = (detail: string) => mine((current) => withLog({ ...current, claim: null }, { at: iso(), kind: 'held', detail }));
+
+    try {
+      if (!deps.recipients.includes(run.recipient)) return void await hold('The chosen number is no longer on the team list');
+      const { sap, header, accounting } = await look(invoice);
+      if (header && header.soldToParty !== run.customerNumber) {
+        return void await hold('SAP now shows a different customer for this invoice number');
+      }
+      const verdict = judge(header, accounting, run.unlinkedBaseline);
+      if (verdict.action === 'stop') {
+        return void await mine((current) => stoppedRun(current, verdict.reason, iso(), null, verdict.note));
+      }
+      if (verdict.action === 'wait') return void await hold(verdict.note);
+
+      const customer = await sap.customer(header!.soldToParty);
+      const result = await deps.send({
+        recipient: run.recipient,
+        customerName: customer.name,
+        outstandingAmount: formatInvoiceAmount(verdict.amount),
+        billingDocument: invoice,
+        billingDocumentDate: formatInvoiceDate(header!.billingDocumentDate),
+        teamName: deps.teamName,
+      }, async () => {
+        const latest = (await deps.store.read())[invoice];
+        if (!latest?.enabled || latest.claim?.id !== claim) throw new Error('Reminders were stopped before this message left');
+        if (deps.problems().length) throw new Error('The test demo was switched off before this message left');
+      });
+      const at = iso();
+      const to = formatPhone(run.recipient);
+      await finish((current) => {
+        const sameRun = current.enabledAt === run.enabledAt;
+        if (!sameRun) return current;
+        const logged = withLog(current, result.ok
+          ? { at, kind: 'sent', amount: verdict.amount, detail: `Sent to ${to}`, ...(result.providerRequestId ? { requestId: result.providerRequestId } : {}) }
+          : result.ambiguous
+            ? { at, kind: 'unknown', amount: verdict.amount, detail: `No answer from WhatsApp provider for ${to}; check the phone` }
+            : { at, kind: 'failed', amount: verdict.amount, detail: `WhatsApp provider refused the message (HTTP ${result.statusCode})` });
+        return { ...logged, sentCount: logged.sentCount + (result.ok ? 1 : 0), claim: logged.claim?.id === claim ? null : logged.claim };
+      });
+    } catch (error) {
+      await hold(error instanceof Error ? error.message : 'Unknown error');
+    }
+  }
+
+  /** Stops running invoices that SAP now shows as paid or cancelled, without waiting for the next message. */
+  async function watchPayments(state: DemoState): Promise<void> {
+    const at = now();
+    const running = deps.invoices.filter((invoice) => state[invoice]?.enabled && at - (watchedAt.get(invoice) ?? 0) >= DEMO_WATCH_MS);
+    if (!running.length) return;
+    running.forEach((invoice) => watchedAt.set(invoice, at));
+    const headers = await deps.sap().headers(running);
+    for (const invoice of running) {
+      const header = headers.get(invoice);
+      if (!header || header.soldToParty !== state[invoice]!.customerNumber) continue;
+      let stop = headerStop(header);
+      if (!stop) {
+        const verdict = judge(header, await deps.sap().accounting(header));
+        stop = verdict.action === 'stop' ? verdict : null;
+      }
+      if (!stop) continue;
+      const found = stop;
+      await deps.store.update((latest) => {
+        const run = latest[invoice];
+        return run?.enabled ? { ...latest, [invoice]: stoppedRun(run, found.reason, iso(), null, found.note) } : latest;
+      });
+    }
+  }
+
+  async function tick(): Promise<void> {
+    if (ticking || deps.problems().length) return;
+    ticking = true;
+    try {
+      const state = await deps.store.read();
+      if (!deps.invoices.some((invoice) => state[invoice]?.enabled)) return;
+      await watchPayments(state).catch((error) => console.error('Test demo payment check failed', error));
+      const latest = await deps.store.read();
+      for (const invoice of deps.invoices) {
+        const run = latest[invoice];
+        if (run?.enabled && run.nextAt && Date.parse(run.nextAt) <= now()) await sendDue(invoice);
+      }
+    } finally {
+      ticking = false;
+    }
+  }
+
+  async function enable(invoice: string, recipient: string, actor: DemoActor) {
+    assertReady();
+    assertInvoice(invoice);
+    if (!deps.recipients.includes(recipient)) throw new HttpError(400, 'Choose one of the team numbers');
+    const existing = (await deps.store.read())[invoice];
+    if (existing?.enabled) throw new HttpError(409, 'Reminders are already running for this invoice');
+    const { header, accounting } = await look(invoice);
+    const verdict = judge(header, accounting);
+    if (verdict.action !== 'send') throw new HttpError(409, `No reminder can start: ${verdict.note}`);
+    const at = iso();
+    const by = actor?.username ?? null;
+    let started = false;
+    await deps.store.update((state) => {
+      const previous = state[invoice];
+      started = !previous?.enabled;
+      if (!started) return state;
+      const run: DemoRun = {
+        enabled: true, recipient, customerNumber: header!.soldToParty, enabledAt: at, enabledBy: by, nextAt: at,
+        sentCount: 0, unlinkedBaseline: accounting.ok ? accounting.unlinkedCredit : 0, stopped: null, claim: null,
+        log: previous?.log ?? [],
+      };
+      return { ...state, [invoice]: withLog(run, { at, kind: 'started', detail: `Switched on, sending to ${formatPhone(recipient)}` }) };
+    });
+    if (!started) throw new HttpError(409, 'Reminders are already running for this invoice');
+    watchedAt.set(invoice, now());
+    await deps.audit?.('payment_demo_enabled', invoice, by);
+    // The first message goes straight away; later ones follow every 15 minutes.
+    await sendDue(invoice);
+    return (await deps.store.read())[invoice]!;
+  }
+
+  /** Stopping always works, even if the demo or sending has since been switched off. */
+  async function stop(invoices: string[] | 'all', actor: DemoActor): Promise<string[]> {
+    const by = actor?.username ?? null;
+    const at = iso();
+    let stopped: string[] = [];
+    await deps.store.update((state) => {
+      stopped = [];
+      const next = { ...state };
+      for (const [invoice, run] of Object.entries(state)) {
+        if (!run.enabled || (invoices !== 'all' && !invoices.includes(invoice))) continue;
+        next[invoice] = stoppedRun(run, 'manual', at, by, `Stopped by ${by ?? 'a user'}`);
+        stopped.push(invoice);
+      }
+      return stopped.length ? next : state;
+    });
+    for (const invoice of stopped) await deps.audit?.('payment_demo_stopped', invoice, by);
+    return stopped;
+  }
+
+  async function overview() {
+    const state = await deps.store.read();
+    const problems = deps.problems();
+    let sapError: string | null = null;
+    let headers = new Map<string, DemoHeader>();
+    let sap: DemoSap | null = null;
+    try {
+      sap = deps.sap();
+      headers = await sap.headers(deps.invoices);
+    } catch (error) {
+      sapError = error instanceof Error ? error.message : 'Test SAP could not be read';
+    }
+    const invoices = await Promise.all(deps.invoices.map(async (invoice) => {
+      const run = state[invoice] ?? null;
+      const header = headers.get(invoice) ?? null;
+      let customer = { name: '', phones: [] as string[] };
+      let accounting: DemoAccounting = { ok: false, reason: 'not read' };
+      if (sap && header) {
+        customer = await sap.customer(header.soldToParty).catch(() => ({ name: header.soldToParty, phones: [] }));
+        if (!headerStop(header)) accounting = await sap.accounting(header);
+      }
+      const verdict = sapError
+        ? { action: 'wait' as const, payment: 'unknown' as const, note: sapError }
+        : judge(header, accounting, run?.enabled ? run.unlinkedBaseline : undefined);
+      return {
+        invoiceNumber: invoice,
+        invoiceDate: header?.billingDocumentDate ?? null,
+        customerNumber: header?.soldToParty ?? null,
+        customerName: customer.name || null,
+        amount: header?.gross ?? null,
+        payment: verdict.payment,
+        action: verdict.action,
+        note: verdict.note,
+        owed: verdict.action === 'send' ? verdict.amount : verdict.action === 'stop' ? 0 : null,
+        dueDate: accounting.ok ? accounting.dueDate : null,
+        unlinkedCredit: accounting.ok ? accounting.unlinkedCredit : 0,
+        suggestedRecipient: customer.phones.find((phone) => deps.recipients.includes(phone)) ?? null,
+        sapHasPhone: customer.phones.length > 0,
+        run: run && {
+          enabled: run.enabled, recipient: formatPhone(run.recipient), nextAt: run.nextAt, sentCount: run.sentCount,
+          enabledAt: run.enabledAt, stopped: run.stopped, log: [...run.log].reverse(),
+        },
+      };
+    }));
+    return {
+      ready: problems.length === 0,
+      problems,
+      sapError,
+      intervalMinutes: DEMO_INTERVAL_MS / 60_000,
+      recipients: deps.recipients.map((value) => ({ value, label: formatPhone(value) })),
+      invoices,
+    };
+  }
+
+  return { overview, enable, stop, tick };
+}

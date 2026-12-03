@@ -29,6 +29,7 @@ import {
   startPaymentFollowUpScheduler,
   stopPaymentFollowUpScheduler,
 } from './modules/payment-follow-up/scheduler.js';
+import { startPaymentDemoScheduler, stopPaymentDemoScheduler } from './modules/payment-demo/runtime.js';
 
 const server = app.listen(env.PORT, () => {
   console.log(`SuryaDev API listening on http://localhost:${env.PORT}`);
@@ -42,6 +43,7 @@ if (isSupabaseServiceConfigured) {
   startMarketingCopyWorker();
   startPaymentFollowUpWorker();
   startPaymentFollowUpScheduler();
+  startPaymentDemoScheduler();
 }
 
 function shutdown(signal: string) {
@@ -53,6 +55,7 @@ function shutdown(signal: string) {
   stopMarketingCopyWorker();
   stopPaymentFollowUpScheduler();
   stopPaymentFollowUpWorker();
+  stopPaymentDemoScheduler();
   server.close((error) => {
     if (error) {
       console.error('Failed to close HTTP server', error);

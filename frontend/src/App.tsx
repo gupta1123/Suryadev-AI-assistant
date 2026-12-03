@@ -19,6 +19,7 @@ import { CustomersPage } from './pages/CustomersPage';
 import { CustomerDetailPage } from './pages/CustomerDetailPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { PaymentFollowUpsPage } from './pages/PaymentFollowUpsPage';
+import { PaymentDemoPage } from './pages/PaymentDemoPage';
 import { PaymentFollowUpDetailPage } from './pages/PaymentFollowUpDetailPage';
 import type { AdminUser, AppRoute } from './types';
 
@@ -171,6 +172,8 @@ function Router({
       return <CustomerDetailPage {...shared} customerId={route.customerId} />;
     case 'paymentFollowUps':
       return <PaymentFollowUpsPage {...shared} />;
+    case 'paymentDemo':
+      return <PaymentDemoPage {...shared} />;
     case 'paymentFollowUp':
       return <PaymentFollowUpDetailPage {...shared} caseId={route.caseId} />;
     case 'settings':
@@ -210,6 +213,7 @@ function parseRoute(rawPath: string): AppRoute {
   if (/^\/marketing-manager\/?$/.test(pathname)) return { page: 'marketingManager' };
   if (/^\/customers\/?$/.test(pathname)) return { page: 'customers' };
   if (/^\/payments\/?$/.test(pathname)) return { page: 'paymentFollowUps' };
+  if (/^\/payments\/test\/?$/.test(pathname)) return { page: 'paymentDemo' };
   if (/^\/settings\/?$/.test(pathname)) return { page: 'settings' };
   return { page: 'overview' };
 }

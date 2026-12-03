@@ -10,6 +10,7 @@ import { invoiceDeliveryRouter } from './modules/invoice-delivery/routes.js';
 import { msg91WebhookRouter } from './modules/invoice-delivery/webhook.js';
 import { messagingRouter } from './modules/messaging/routes.js';
 import { paymentFollowUpRouter } from './modules/payment-follow-up/routes.js';
+import { paymentDemoRouter } from './modules/payment-demo/routes.js';
 import { healthRouter } from './routes/health.js';
 
 export const app = express();
@@ -44,6 +45,7 @@ app.use('/api/health', healthRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/invoice-delivery', invoiceDeliveryRouter);
 app.use('/api/payment-follow-up', paymentFollowUpRouter);
+app.use('/api/payment-demo', paymentDemoRouter);
 app.use('/api/customers', customersRouter);
 app.use('/api/messaging', messagingRouter);
 app.use('/api/webhooks/msg91', msg91WebhookRouter);

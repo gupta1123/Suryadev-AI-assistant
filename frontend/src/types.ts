@@ -570,6 +570,7 @@ export type AppRoute =
   | { page: 'customers' }
   | { page: 'customer'; customerId: number }
   | { page: 'paymentFollowUps' }
+  | { page: 'paymentDemo' }
   | { page: 'paymentFollowUp'; caseId: number }
   | { page: 'settings' };
 
@@ -724,4 +725,40 @@ export type SapMasterDirectory = {
   checkedAt: string;
   managerMappingAvailable: boolean;
   items: SapMasterDirectoryItem[];
+};
+
+export type PaymentDemoRun = {
+  enabled: boolean;
+  recipient: string;
+  nextAt: string | null;
+  sentCount: number;
+  enabledAt: string;
+  stopped: { reason: 'manual' | 'paid' | 'cancelled'; at: string; by: string | null } | null;
+  log: Array<{ at: string; kind: 'sent' | 'failed' | 'unknown' | 'held' | 'started' | 'stopped'; detail: string; amount?: number }>;
+};
+
+export type PaymentDemoInvoice = {
+  invoiceNumber: string;
+  invoiceDate: string | null;
+  customerNumber: string | null;
+  customerName: string | null;
+  amount: number | null;
+  payment: 'not_paid' | 'partly_paid' | 'paid' | 'cancelled' | 'unknown';
+  action: 'send' | 'wait' | 'stop';
+  note: string;
+  owed: number | null;
+  dueDate: string | null;
+  unlinkedCredit: number;
+  suggestedRecipient: string | null;
+  sapHasPhone: boolean;
+  run: PaymentDemoRun | null;
+};
+
+export type PaymentDemoOverview = {
+  ready: boolean;
+  problems: string[];
+  sapError: string | null;
+  intervalMinutes: number;
+  recipients: Array<{ value: string; label: string }>;
+  invoices: PaymentDemoInvoice[];
 };

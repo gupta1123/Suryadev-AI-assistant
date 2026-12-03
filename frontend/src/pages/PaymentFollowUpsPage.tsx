@@ -153,6 +153,7 @@ export function PaymentFollowUpsPage({
       loggingOut={loggingOut}
       actions={(
         <>
+          <button className="button button--secondary" type="button" onClick={() => onNavigate('/payments/test')}>Test demo</button>
           <button className="button button--secondary" type="button" disabled={refreshing} onClick={() => void load(true)}>
             <RefreshCw size={15} className={refreshing ? 'spin' : ''} aria-hidden="true" /> Refresh
           </button>

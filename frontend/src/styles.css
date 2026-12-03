@@ -1625,3 +1625,29 @@ tr.row-clickable:hover td { background: #fcfbf8; }
 .ep-batches { margin-top: 3px; font-size: .68rem; color: #71717a; }
 .ep-batches summary { cursor: pointer; width: fit-content; color: #ea580c; font-weight: 650; }
 .ep-batches p { margin: 4px 0 0; line-height: 1.5; word-break: break-word; }
+
+/* Test demo screen */
+.demo-alert { border-radius: 12px; font-size: .76rem; }
+.demo-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(430px, 100%), 1fr)); align-items: start; }
+.demo-card { padding: 18px; display: grid; gap: 14px; }
+.demo-card header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.demo-card h2 { margin: 0; font-size: .95rem; }
+.demo-card header p { margin: 3px 0 0; color: #71717a; font-size: .74rem; }
+.demo-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.demo-state { padding: 3px 9px; border-radius: 999px; font-size: .66rem; font-weight: 750; }
+.demo-state--on { color: #166534; background: #dcfce7; }
+.demo-state--off { color: #52525b; background: #f4f4f5; }
+.demo-facts { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.demo-facts dt { color: #71717a; font-size: .64rem; }
+.demo-facts dd { margin: 2px 0 0; font-size: .8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.demo-note { margin: 0; padding: 9px 11px; border-radius: 9px; font-size: .72rem; line-height: 1.45; background: #f4f4f5; }
+.demo-note--send { background: #fff7ed; color: #9a3412; }
+.demo-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 10px; font-size: .74rem; }
+.demo-controls label { display: grid; gap: 4px; color: #52525b; font-size: .66rem; font-weight: 700; }
+.demo-controls select { min-height: 38px; padding: 0 10px; border: 1px solid #e4e4e7; border-radius: 9px; background: #fff; font: inherit; font-size: .74rem; }
+.demo-log summary { cursor: pointer; font-size: .72rem; font-weight: 700; }
+.demo-log ul { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 240px; overflow: auto; font-size: .7rem; }
+.demo-log li { display: grid; grid-template-columns: 128px 1fr; gap: 8px; }
+.demo-log time { color: #71717a; }
+.demo-log li[data-kind="failed"] strong, .demo-log li[data-kind="unknown"] strong { color: #dc2626; }
+.demo-confirm { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
