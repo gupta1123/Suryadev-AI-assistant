@@ -1,23 +1,28 @@
-import { RefreshCw, Send, Square } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronRight, RefreshCw, Send, Square } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { AppShell } from '../components/AppShell';
 import { BackLink } from '../components/BackLink';
-import { PaymentPill } from '../components/EligibleInvoicePanel';
-import { Modal } from '../components/Modal';
-import { ReminderText } from '../components/ReminderText';
-import { apiRequest } from '../lib/api';
-import { formatCurrency, formatDate, formatDateTime, toMessage } from '../lib/format';
-import type { AdminUser, AppRoute, PaymentDemoInvoice, PaymentDemoOverview } from '../types';
+import { PAYMENT_SHORT, PaymentPill } from '../components/EligibleInvoicePanel';
+import { FilterBar, FilterSelect, matchesSearch } from '../components/FilterBar';
+import { PaginationControls, usePagination } from '../components/PaginationControls';
+import { DemoNotices, SwitchOnModal, canSwitchOn, journeyLabel, lastSentAt, latenessText, usePaymentDemo } from '../components/paymentDemo';
+import { formatCurrency, formatDate, formatDateTime } from '../lib/format';
+import type { AdminUser, AppRoute, PaymentDemoInvoice } from '../types';
 
-const REFRESH_MS = 15_000;
-const STOPPED_LABEL = { manual: 'Stopped by you', paid: 'Stopped: paid', cancelled: 'Stopped: cancelled' } as const;
-const LOG_LABEL = { started: 'Switched on', sent: 'Sent', failed: 'Failed', unknown: 'Check phone', held: 'Held back', stopped: 'Stopped' } as const;
+type Bucket = 'all' | 'journey' | 'eligible' | 'closed';
 
-function countdown(nextAt: string | null, now: number): string {
-  if (!nextAt) return '—';
-  const seconds = Math.round((Date.parse(nextAt) - now) / 1000);
-  if (seconds <= 0) return 'Due now';
-  return `in ${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+const BUCKETS: Array<{ key: Bucket; label: string }> = [
+  { key: 'all', label: 'All test cases' },
+  { key: 'journey', label: 'In the journey' },
+  { key: 'eligible', label: 'Can start' },
+  { key: 'closed', label: 'Paid or cancelled' },
+];
+
+function inBucket(item: PaymentDemoInvoice, bucket: Bucket): boolean {
+  if (bucket === 'journey') return Boolean(item.run?.enabled);
+  if (bucket === 'eligible') return !item.run?.enabled && item.action === 'send';
+  if (bucket === 'closed') return item.action === 'stop';
+  return true;
 }
 
 export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut }: {
@@ -27,58 +32,37 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
   onLogout: () => Promise<void>;
   loggingOut: boolean;
 }) {
-  const [data, setData] = useState<PaymentDemoOverview | null>(null);
-  const [error, setError] = useState('');
-  const [actionError, setActionError] = useState('');
-  const [busy, setBusy] = useState('');
-  const [confirming, setConfirming] = useState<PaymentDemoInvoice | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  const loading = useRef(false);
+  const demo = usePaymentDemo();
+  const [bucket, setBucket] = useState<Bucket>('all');
+  const [search, setSearch] = useState('');
+  const [journey, setJourney] = useState('');
+  const [payment, setPayment] = useState('');
 
-  const load = useCallback(async () => {
-    if (loading.current) return;
-    loading.current = true;
-    try {
-      setData(await apiRequest<PaymentDemoOverview>('/payment-demo'));
-      setError('');
-    } catch (problem) {
-      setError(toMessage(problem));
-    } finally {
-      loading.current = false;
-    }
-  }, []);
+  const invoices = demo.data?.invoices ?? [];
+  const journeyOptions = [...new Set(invoices.map((item) => journeyLabel(item, demo.now).label))].sort().map((value) => ({ value, label: value }));
+  const paymentOptions = [...new Set(invoices.map((item) => item.payment))].map((value) => ({ value, label: PAYMENT_SHORT[value] }));
+  const searched = invoices.filter((item) =>
+    (!journey || journeyLabel(item, demo.now).label === journey)
+    && (!payment || item.payment === payment)
+    && matchesSearch(search, item.customerName, item.customerNumber, item.invoiceNumber));
+  const filtered = useMemo(() => searched.filter((item) => inBucket(item, bucket)), [searched, bucket]);
+  const pagination = usePagination(filtered, 'payment-demo', `${search}|${journey}|${payment}|${bucket}`);
+  const unpaid = filtered.filter((item) => item.action === 'send' && item.owed !== null);
+  const filtersActive = Boolean(search || journey || payment);
+  const anyRunning = invoices.some((item) => item.run?.enabled);
+  const open = (invoice: string) => onNavigate(`/payments/test/${invoice}`);
 
-  useEffect(() => {
-    void load();
-    const refresh = window.setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
-    const clock = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => { window.clearInterval(refresh); window.clearInterval(clock); };
-  }, [load]);
-
-  async function act(key: string, path: string) {
-    setBusy(key);
-    setActionError('');
-    try {
-      await apiRequest(path, { method: 'POST' });
-    } catch (problem) {
-      setActionError(toMessage(problem));
-    } finally {
-      setBusy('');
-      setConfirming(null);
-      loading.current = false;
-      await load();
-    }
+  function clearFilters() {
+    setSearch('');
+    setJourney('');
+    setPayment('');
   }
-
-  const invoices = data?.invoices ?? [];
-  const running = invoices.filter((item) => item.run?.enabled);
-  const every = data?.intervalMinutes ?? 15;
 
   return (
     <AppShell
       route={route}
       title="Test demo"
-      eyebrow="Payment reminders from the SAP test system, sent to team phones only"
+      eyebrow="Payment reminders from the SAP test system, to test numbers only"
       headerLeading={<BackLink fallbackPath="/payments" fallbackLabel="Payments" onNavigate={onNavigate} />}
       onNavigate={onNavigate}
       user={user}
@@ -86,11 +70,11 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
       loggingOut={loggingOut}
       actions={(
         <>
-          <button className="button button--secondary" type="button" onClick={() => void load()}>
-            <RefreshCw size={15} aria-hidden="true" /> Refresh
+          <button className="button button--secondary" type="button" disabled={demo.refreshing} onClick={demo.reload}>
+            <RefreshCw size={15} className={demo.refreshing ? 'spin' : ''} aria-hidden="true" /> Refresh
           </button>
-          {running.length > 0 && (
-            <button className="button button--danger" type="button" disabled={busy !== ''} onClick={() => void act('all', '/payment-demo/stop-all')}>
+          {anyRunning && (
+            <button className="button button--danger" type="button" disabled={demo.busy !== ''} onClick={demo.stopAll}>
               <Square size={14} aria-hidden="true" /> Stop all
             </button>
           )}
@@ -98,110 +82,73 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
       )}
     >
       <div className="alert alert--info demo-alert">
-        <strong>This is a test screen.</strong> Invoices come from the SAP <strong>test</strong> system and messages go only to team numbers.
-        Your live customers and live messages are not touched. Once switched on, a reminder goes out straight away and then every {every} minutes,
-        until you stop it or SAP shows the invoice as paid or cancelled.
+        Test screen: invoices come from the SAP <strong>test</strong> system. Once switched on, a reminder goes out straight away and then every {demo.data?.intervalMinutes ?? 15} minutes,
+        until you stop it or SAP shows the invoice as paid or cancelled. Live customers and live messages are not touched.
       </div>
-      {error && <div className="alert alert--error demo-alert">{error}</div>}
-      {actionError && <div className="alert alert--error demo-alert">{actionError}</div>}
-      {data && !data.ready && <div className="alert alert--error demo-alert"><strong>Not ready yet.</strong> {data.problems.join(' ')}</div>}
-      {data?.sapError && <div className="alert alert--error demo-alert">Test SAP could not be read: {data.sapError}</div>}
-      {!data && !error && <p className="muted-copy">Reading the test invoices…</p>}
+      <DemoNotices demo={demo} />
 
-      <div className="demo-grid">
-        {invoices.map((item) => {
-          const run = item.run;
-          const on = Boolean(run?.enabled);
-          return (
-            <section className="panel demo-card" key={item.invoiceNumber} aria-label={`Invoice ${item.invoiceNumber}`}>
-              <header>
-                <div>
-                  <h2>{item.invoiceNumber}</h2>
-                  <p>{item.customerName ?? 'Customer not read'}{item.customerNumber ? ` · ${item.customerNumber}` : ''}</p>
-                </div>
-                <div className="demo-pills">
-                  <PaymentPill state={item.payment} />
-                  <span className={`demo-state demo-state--${on ? 'on' : 'off'}`}>
-                    {on ? 'Reminders on' : run?.stopped ? STOPPED_LABEL[run.stopped.reason] : 'Reminders off'}
-                  </span>
-                </div>
-              </header>
-
-              <dl className="demo-facts">
-                <div><dt>Invoice amount</dt><dd>{item.amount === null ? '—' : formatCurrency(item.amount)}</dd></div>
-                <div><dt>Still owed</dt><dd>{item.owed === null ? '—' : formatCurrency(item.owed)}</dd></div>
-                <div><dt>Invoice date</dt><dd>{formatDate(item.invoiceDate)}</dd></div>
-                <div><dt>Due date</dt><dd>{formatDate(item.dueDate)}</dd></div>
-                <div><dt>Messages sent</dt><dd>{run?.sentCount ?? 0}</dd></div>
-                <div><dt>Next message</dt><dd>{on ? countdown(run!.nextAt, now) : '—'}</dd></div>
-              </dl>
-
-              <p className={`demo-note demo-note--${item.action}`}>
-                {item.action === 'stop' ? 'No reminder: ' : item.action === 'wait' ? 'Held back: ' : ''}{item.note.replace(/\.$/, '')}.
-                {item.unlinkedCredit > 0 && ` This customer also has ${formatCurrency(item.unlinkedCredit)} received but not linked to any invoice.`}
-              </p>
-
-              <div className="demo-controls">
-                {on ? (
-                  <>
-                    <span>Sending to <strong>{item.recipient ?? run!.recipient}</strong></span>
-                    <button className="button button--danger" type="button" disabled={busy !== ''} onClick={() => void act(item.invoiceNumber, `/payment-demo/${item.invoiceNumber}/stop`)}>
-                      <Square size={14} aria-hidden="true" /> Stop reminders
-                    </button>
-                  </>
-                ) : item.action === 'send' && item.recipient ? (
-                  <>
-                    <span>Sends to <strong>{item.recipient}</strong> <small className="muted-copy">(number saved in test SAP)</small></span>
-                    <button className="button button--primary" type="button" disabled={!data!.ready || busy !== ''} onClick={() => setConfirming(item)}>
-                      <Send size={14} aria-hidden="true" /> Switch on reminders
-                    </button>
-                  </>
-                ) : item.action === 'send' ? (
-                  <span className="muted-copy">{item.recipientProblem ?? 'The phone number could not be read from test SAP'}.</span>
-                ) : (
-                  <span className="muted-copy">Reminders cannot be switched on for this invoice.</span>
-                )}
-              </div>
-
-              {run && run.log.length > 0 && (
-                <details className="demo-log">
-                  <summary>History ({run.log.length})</summary>
-                  <ul>
-                    {run.log.map((entry, index) => (
-                      <li key={`${entry.at}-${index}`} data-kind={entry.kind}>
-                        <time>{formatDateTime(entry.at)}</time>
-                        <span><strong>{LOG_LABEL[entry.kind]}</strong>{entry.amount ? ` ${formatCurrency(entry.amount)}` : ''} · {entry.detail}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-            </section>
-          );
-        })}
-      </div>
-
-      {confirming && (
-        <Modal
-          title={`Switch on reminders for ${confirming.invoiceNumber}?`}
-          description={`A real WhatsApp message goes to ${confirming.recipient} now, then every ${every} minutes.`}
-          onClose={() => setConfirming(null)}
-        >
-          <ReminderText customerName={confirming.customerName ?? undefined} amount={confirming.owed ?? 0} invoiceNumber={confirming.invoiceNumber} invoiceDate={confirming.invoiceDate} />
-          <p className="muted-copy">It keeps repeating, day and night, until you stop it or SAP shows the invoice as paid or cancelled. That is up to 96 messages a day.</p>
-          <div className="demo-confirm">
-            <button className="button button--secondary" type="button" onClick={() => setConfirming(null)}>Cancel</button>
-            <button
-              className="button button--primary"
-              type="button"
-              disabled={busy !== ''}
-              onClick={() => void act(confirming.invoiceNumber, `/payment-demo/${confirming.invoiceNumber}/enable`)}
-            >
-              {busy === confirming.invoiceNumber ? 'Sending…' : 'Switch on and send'}
+      <section className="list-section">
+        <div className="seg-tabs" role="tablist" aria-label="Test payment journey">
+          {BUCKETS.map(({ key, label }) => (
+            <button key={key} role="tab" aria-selected={bucket === key} className={bucket === key ? 'seg-tab seg-tab--active' : 'seg-tab'} type="button" onClick={() => setBucket(key)}>
+              {label}<span>{searched.filter((item) => inBucket(item, key)).length}</span>
             </button>
+          ))}
+        </div>
+        {unpaid.length > 0 && (
+          <p className="list-summary"><strong>{formatCurrency(unpaid.reduce((sum, item) => sum + (item.owed ?? 0), 0))}</strong> still to pay across {unpaid.length} {unpaid.length === 1 ? 'invoice' : 'invoices'}</p>
+        )}
+        <FilterBar search={search} searchPlaceholder="Search customer or invoice" onSearchChange={setSearch} active={filtersActive} onClear={clearFilters}>
+          <FilterSelect label="Reminder" value={journey} options={journeyOptions} onChange={setJourney} />
+          <FilterSelect label="Payment in SAP" value={payment} options={paymentOptions} onChange={setPayment} />
+        </FilterBar>
+
+        {demo.loading ? <div className="table-skeleton"><span /><span /><span /></div> : filtered.length === 0 ? (
+          <div className="empty-table">
+            <strong>{filtersActive ? 'Nothing matches your search' : 'Nothing in this group'}</strong>
+            <p>{filtersActive ? <>Try a different search or <button className="text-button" type="button" onClick={clearFilters}>clear all filters</button>.</> : 'Pick another tab to see other test invoices.'}</p>
           </div>
-        </Modal>
-      )}
+        ) : (
+          <>
+            <div className="table-scroll">
+              <table>
+                <thead><tr><th>Customer</th><th>Invoice</th><th>Still owed</th><th>Payment in SAP</th><th>Due date</th><th>Journey</th><th>Last reminder</th><th>Action</th><th aria-label="Open" /></tr></thead>
+                <tbody>
+                  {pagination.pageRows.map((item) => {
+                    const state = journeyLabel(item, demo.now);
+                    return (
+                      <tr key={item.invoiceNumber} className="row-clickable" onClick={() => open(item.invoiceNumber)}>
+                        <td><strong>{item.customerName ?? 'Customer not read'}</strong><small>{item.customerNumber ?? '—'}</small></td>
+                        <td><span className="invoice-number">{item.invoiceNumber}</span><small>{formatDate(item.invoiceDate)}</small></td>
+                        <td><strong>{item.owed === null || item.payment === 'cancelled' ? '—' : formatCurrency(item.owed)}</strong><small>{item.amount === null ? ' ' : `of ${formatCurrency(item.amount)}`}</small></td>
+                        <td><PaymentPill state={item.payment} /></td>
+                        <td>{formatDate(item.dueDate)}<small>{latenessText(item, demo.now)}</small></td>
+                        <td><span className={`journey-pill journey-pill--${state.tone}`}>{state.label}</span><small>{state.detail}</small></td>
+                        <td>{formatDateTime(lastSentAt(item))}</td>
+                        <td onClick={(event) => event.stopPropagation()}>
+                          {item.run?.enabled ? (
+                            <button className="button button--secondary" type="button" disabled={demo.busy !== ''} onClick={() => demo.stop(item.invoiceNumber)}>
+                              <Square size={13} aria-hidden="true" /> Stop
+                            </button>
+                          ) : item.action === 'send' ? (
+                            <button className="button button--primary" type="button" disabled={!canSwitchOn(demo, item)} title={item.recipientProblem ?? undefined} onClick={() => demo.askToSwitchOn(item)}>
+                              <Send size={13} aria-hidden="true" /> Switch on
+                            </button>
+                          ) : <span className="muted-copy">—</span>}
+                        </td>
+                        <td><button className="row-open-button" type="button" aria-label={`Open invoice ${item.invoiceNumber}`} onClick={(event) => { event.stopPropagation(); open(item.invoiceNumber); }}><ChevronRight size={16} /></button></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <PaginationControls page={pagination.page} pageCount={pagination.pageCount} pageSize={pagination.pageSize} total={pagination.total} noun="invoices" disabled={demo.refreshing} onPageChange={pagination.setPage} onPageSizeChange={pagination.setPageSize} />
+          </>
+        )}
+      </section>
+
+      <SwitchOnModal demo={demo} />
     </AppShell>
   );
 }

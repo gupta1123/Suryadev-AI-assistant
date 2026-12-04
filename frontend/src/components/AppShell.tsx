@@ -8,7 +8,7 @@ type NavItem = { path: string; label: string; short: string; icon: LucideIcon; p
 const HOME_NAV: NavItem = { path: '/', label: 'Home', short: 'Home', icon: Home, pages: ['overview'] };
 const DAILY_WORK_NAV: NavItem[] = [
   { path: '/documents', label: 'Documents', short: 'Documents', icon: FileText, pages: ['deliveries', 'delivery'] },
-  { path: '/payments', label: 'Payment followup', short: 'Followup', icon: BadgeIndianRupee, pages: ['paymentFollowUps', 'paymentFollowUp', 'paymentDemo'] },
+  { path: '/payments', label: 'Payment followup', short: 'Followup', icon: BadgeIndianRupee, pages: ['paymentFollowUps', 'paymentFollowUp', 'paymentDemo', 'paymentDemoInvoice'] },
 ];
 const MANAGEMENT_NAV: NavItem[] = [
   { path: '/customers', label: 'Customers', short: 'Customers', icon: Users, pages: ['customers', 'customer'] },

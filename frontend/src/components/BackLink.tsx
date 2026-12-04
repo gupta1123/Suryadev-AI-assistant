@@ -8,6 +8,8 @@ const PAGE_LABELS: Array<[RegExp, string]> = [
   [/^\/documents/, 'Documents'],
   [/^\/customers\/\d+/, 'Customer'],
   [/^\/customers/, 'Customers'],
+  [/^\/payments\/test\/[A-Za-z0-9]+/, 'Test invoice'],
+  [/^\/payments\/test/, 'Test demo'],
   [/^\/payments\/\d+/, 'Payment'],
   [/^\/payments/, 'Payments'],
   [/^\/attention/, 'Needs attention'],

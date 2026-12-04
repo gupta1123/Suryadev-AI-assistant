@@ -571,6 +571,7 @@ export type AppRoute =
   | { page: 'customer'; customerId: number }
   | { page: 'paymentFollowUps' }
   | { page: 'paymentDemo' }
+  | { page: 'paymentDemoInvoice'; invoiceNumber: string }
   | { page: 'paymentFollowUp'; caseId: number }
   | { page: 'settings' };
 
