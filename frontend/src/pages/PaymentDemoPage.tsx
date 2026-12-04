@@ -62,7 +62,6 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
     <AppShell
       route={route}
       title="Test demo"
-      eyebrow="Payment reminders from the SAP test system, to test numbers only"
       headerLeading={<BackLink fallbackPath="/payments" fallbackLabel="Payments" onNavigate={onNavigate} />}
       onNavigate={onNavigate}
       user={user}
