@@ -7,6 +7,7 @@ const PARTNER = 'API_BUSINESS_PARTNER';
 const ACCOUNTING = 'API_OPLACCTGDOCITEMCUBE_SRV';
 const ITEMS = 'A_OperationalAcctgDocItemCube';
 const CUSTOMER_FRESH_MS = 60_000;
+const ACCOUNTING_CHUNK = 6;
 
 type Reader = Pick<SapODataClient, 'collection'>;
 
@@ -14,9 +15,16 @@ export type DemoCustomer = { name: string; phones: string[] };
 
 export type DemoSap = {
   headers(invoices: string[]): Promise<Map<string, DemoHeader>>;
+  /** Invoices created in SAP on or after `since` (yyyy-mm-dd), newest first. */
+  recent(since: string, limit: number): Promise<DemoHeader[]>;
   customer(customerNumber: string): Promise<DemoCustomer>;
   accounting(header: DemoHeader): Promise<DemoAccounting>;
+  /** The same answer as `accounting`, for many invoices in a few SAP reads. */
+  accountingMany(headers: DemoHeader[]): Promise<Map<string, DemoAccounting>>;
 };
+
+/** Only ordinary invoices are offered for reminders; credit and debit memos and cancellation documents are not. */
+export const DEMO_DOCUMENT_TYPE = 'F2';
 
 const text = (value: unknown) => String(value ?? '').trim();
 const quote = (value: string) => `'${escapeODataString(value)}'`;
@@ -40,6 +48,8 @@ export function toHeader(row: ODataRecord): DemoHeader {
     companyCode: text(row.CompanyCode),
     fiscalYear: text(row.FiscalYear),
     accountingDocument: text(row.AccountingDocument),
+    billingDocumentType: text(row.BillingDocumentType),
+    creationDate: sapDay(row.CreationDate) ?? '',
   };
 }
 
@@ -87,6 +97,15 @@ export function createDemoSap(billing: () => Reader, accounting: () => Reader): 
       return new Map(rows.map((row) => [text(row.BillingDocument), toHeader(row)]));
     },
 
+    async recent(since, limit) {
+      const rows = await billing().collection(BILLING, 'A_BillingDocument', {
+        filter: `BillingDocumentType eq '${DEMO_DOCUMENT_TYPE}' and CreationDate ge datetime'${since}T00:00:00'`,
+        orderBy: 'CreationDate desc,CreationTime desc,BillingDocument desc',
+        top: limit,
+      });
+      return rows.map(toHeader);
+    },
+
     async customer(customerNumber) {
       const known = customers.get(customerNumber);
       if (known && Date.now() - known.at < CUSTOMER_FRESH_MS) return known.value;
@@ -107,21 +126,42 @@ export function createDemoSap(billing: () => Reader, accounting: () => Reader): 
     },
 
     async accounting(header) {
-      if (!header.accountingDocument || !header.companyCode || !header.fiscalYear) {
-        return { ok: true, hasEntry: false, openAmount: 0, dueDate: null, unlinkedCredit: 0 };
+      return (await this.accountingMany([header])).get(header.billingDocument) ?? { ok: false, reason: 'not read' };
+    },
+
+    async accountingMany(headers) {
+      const answers = new Map<string, DemoAccounting>();
+      const readable = headers.filter((header) => {
+        if (header.accountingDocument && header.companyCode && header.fiscalYear) return true;
+        answers.set(header.billingDocument, { ok: true, hasEntry: false, openAmount: 0, dueDate: null, unlinkedCredit: 0 });
+        return false;
+      });
+      // A few invoices at a time keeps each SAP request short.
+      for (let at = 0; at < readable.length; at += ACCOUNTING_CHUNK) {
+        const chunk = readable.slice(at, at + ACCOUNTING_CHUNK);
+        try {
+          const client = accounting();
+          const lines = (filter: string) => client.collection(ACCOUNTING, ITEMS, { filter: `FinancialAccountType eq 'D' and (${filter})` });
+          const customers = [...new Set(chunk.map((header) => header.payerParty))];
+          const [own, references, credits] = await Promise.all([
+            lines(chunk.map((header) => `(CompanyCode eq ${quote(header.companyCode)} and AccountingDocument eq ${quote(header.accountingDocument)} and FiscalYear eq ${quote(header.fiscalYear)})`).join(' or ')),
+            lines(chunk.map((header) => `InvoiceReference eq ${quote(header.accountingDocument)}`).join(' or ')),
+            lines(`(${customers.map((customer) => `Customer eq ${quote(customer)}`).join(' or ')}) and DebitCreditCode eq 'H' and ClearingAccountingDocument eq ''`),
+          ]);
+          for (const header of chunk) {
+            answers.set(header.billingDocument, accountingFrom(
+              header,
+              own.filter((line) => text(line.AccountingDocument) === header.accountingDocument && text(line.FiscalYear) === header.fiscalYear && text(line.CompanyCode) === header.companyCode),
+              references.filter((line) => text(line.InvoiceReference) === header.accountingDocument),
+              credits.filter((line) => text(line.Customer) === header.payerParty && text(line.CompanyCode) === header.companyCode),
+            ));
+          }
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : 'unknown SAP error';
+          for (const header of chunk) answers.set(header.billingDocument, { ok: false, reason });
+        }
       }
-      try {
-        const client = accounting();
-        const lines = (filter: string) => client.collection(ACCOUNTING, ITEMS, { filter: `FinancialAccountType eq 'D' and ${filter}` });
-        const [own, references, credits] = await Promise.all([
-          lines(`CompanyCode eq ${quote(header.companyCode)} and AccountingDocument eq ${quote(header.accountingDocument)} and FiscalYear eq ${quote(header.fiscalYear)}`),
-          lines(`InvoiceReference eq ${quote(header.accountingDocument)}`),
-          lines(`Customer eq ${quote(header.payerParty)} and CompanyCode eq ${quote(header.companyCode)} and DebitCreditCode eq 'H' and ClearingAccountingDocument eq ''`),
-        ]);
-        return accountingFrom(header, own, references, credits);
-      } catch (error) {
-        return { ok: false, reason: error instanceof Error ? error.message : 'unknown SAP error' };
-      }
+      return answers;
     },
   };
 }

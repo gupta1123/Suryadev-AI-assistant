@@ -21,6 +21,9 @@ export type DemoHeader = {
   companyCode: string;
   fiscalYear: string;
   accountingDocument: string;
+  billingDocumentType: string;
+  /** The day the document was created in SAP (yyyy-mm-dd). */
+  creationDate: string;
 };
 
 export type DemoAccounting =

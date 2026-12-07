@@ -7,7 +7,8 @@ import { createDemoService, type DemoSender, type DemoStore } from './service.js
 
 const header = (over: Partial<DemoHeader> = {}): DemoHeader => ({
   billingDocument: '26ST000046', billingDocumentDate: '2026-12-02', gross: 88500, currency: 'INR', clearing: 'A', cancelled: false,
-  soldToParty: '530234', payerParty: '530234', companyCode: '1000', fiscalYear: '2026', accountingDocument: '9400000125', ...over,
+  soldToParty: '530234', payerParty: '530234', companyCode: '1000', fiscalYear: '2026', accountingDocument: '9400000125',
+  billingDocumentType: 'F2', creationDate: '2026-12-02', ...over,
 });
 const books = (over: Partial<Extract<DemoAccounting, { ok: true }>> = {}): DemoAccounting =>
   ({ ok: true, hasEntry: true, openAmount: 88500, dueDate: '2026-12-02', unlinkedCredit: 0, ...over });
@@ -49,8 +50,8 @@ test('balance counts only open lines that belong to the invoice', () => {
   assert.equal(accountingFrom(header(), [line({ Customer: '999999' })], [], []).ok, false);
 });
 
-function world(options: { header?: DemoHeader; accounting?: DemoAccounting; problems?: string[]; ok?: boolean; phones?: string[] } = {}) {
-  const sap = { header: options.header ?? header(), accounting: options.accounting ?? books(), phones: options.phones ?? ['919000000001'] };
+function world(options: { header?: DemoHeader; accounting?: DemoAccounting; problems?: string[]; ok?: boolean; phones?: string[]; others?: DemoHeader[] } = {}) {
+  const sap = { header: options.header ?? header(), accounting: options.accounting ?? books(), phones: options.phones ?? ['919000000001'], others: options.others ?? [] };
   let clock = Date.parse('2026-12-03T06:00:00Z');
   let state: DemoState = {};
   const sent: { to: string; amount: string }[] = [];
@@ -59,7 +60,10 @@ function world(options: { header?: DemoHeader; accounting?: DemoAccounting; prob
     update: async (change) => { state = parseDemoState(structuredClone(change(parseDemoState(structuredClone(state))))); return parseDemoState(structuredClone(state)); },
   };
   const reader: DemoSap = {
-    headers: async () => new Map([[sap.header.billingDocument, sap.header]]),
+    headers: async (ids) => new Map([sap.header, ...sap.others].filter((h) => ids.includes(h.billingDocument)).map((h) => [h.billingDocument, h])),
+    recent: async (since) => [sap.header, ...sap.others].filter((h) => h.billingDocumentType === 'F2' && h.creationDate >= since)
+      .sort((a, b) => b.creationDate.localeCompare(a.creationDate) || b.billingDocument.localeCompare(a.billingDocument)),
+    accountingMany: async (list) => new Map(list.map((h) => [h.billingDocument, sap.accounting])),
     customer: async () => ({ name: 'Thangam Traders', phones: sap.phones }),
     accounting: async () => sap.accounting,
   };
@@ -69,7 +73,7 @@ function world(options: { header?: DemoHeader; accounting?: DemoAccounting; prob
     return { ok: options.ok ?? true, statusCode: options.ok === false ? 400 : 200, body: {}, ambiguous: false };
   };
   const problems = options.problems ?? [];
-  const service = createDemoService({ problems: () => problems, invoices: ['26ST000046'], recipients: ['919000000001', '919000000002'], teamName: 'Team', sap: () => reader, store, send, now: () => clock });
+  const service = createDemoService({ problems: () => problems, recentDays: 14, maxListed: 30, alwaysListed: [], recipients: ['919000000001', '919000000002'], teamName: 'Team', sap: () => reader, store, send, now: () => clock });
   const pass = async (ms: number) => { clock += ms; await service.tick(); };
   return { service, sap, sent, pass, problems, run: () => state['26ST000046']! };
 }
@@ -145,9 +149,10 @@ test('a different customer under the same invoice number never gets a message', 
   assert.equal(w.run().enabled, true);
 });
 
-test('only the test invoices, and only when the server is ready', async () => {
-  const w = world();
-  await assert.rejects(w.service.enable('26ST000001', undefined), /test cases/);
+test('only recent test invoices, and only when the server is ready', async () => {
+  const w = world({ others: [header({ billingDocument: '26ST000001', creationDate: '2026-10-01' })] });
+  await assert.rejects(w.service.enable('26ST000001', undefined), /recent test invoices/);
+  await assert.rejects(w.service.enable('26ST999999', undefined), /recent test invoices/);
   w.problems.push('WhatsApp reminder sending is off on the server.');
   await assert.rejects(w.service.enable('26ST000046', undefined), /sending is off/);
   assert.equal(w.sent.length, 0);
@@ -188,4 +193,26 @@ test('the message goes to the number saved in test SAP, and only if it is a team
   assert.deepEqual(w.sent.map((m) => m.to), ['919000000002', '919000000001']);
   assert.equal(w.run().enabled, true);
   assert.equal(w.run().log.at(-1)?.kind, 'held');
+});
+
+test('new invoices in test SAP show up by themselves, newest first, and old or non-invoice documents do not', async () => {
+  const w = world({ others: [
+    header({ billingDocument: '26ST000050', creationDate: '2026-12-03', amount: undefined } as never),
+    header({ billingDocument: '26ST000040', creationDate: '2026-10-01' }),
+    header({ billingDocument: '26S1000001', creationDate: '2026-12-03', billingDocumentType: 'S1' }),
+  ] });
+  const first = await w.service.overview();
+  assert.deepEqual(first.invoices.map((i) => i.invoiceNumber), ['26ST000050', '26ST000046']);
+  // A new invoice can be switched on straight away, without anyone saving its number.
+  w.sap.others.push(header({ billingDocument: '26ST000051', creationDate: '2026-12-03', accountingDocument: '9400000126' }));
+  assert.equal((await w.service.overview()).invoices[0]?.invoiceNumber, '26ST000051');
+  await w.service.enable('26ST000051', undefined);
+  assert.equal(w.sent.length, 1);
+});
+
+test('an invoice that is already running stays listed after it ages out', async () => {
+  const w = world();
+  await w.service.enable('26ST000046', undefined);
+  w.sap.header = header({ creationDate: '2026-09-01' });
+  assert.deepEqual((await w.service.overview()).invoices.map((i) => i.invoiceNumber), ['26ST000046']);
 });

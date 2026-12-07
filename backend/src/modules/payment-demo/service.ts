@@ -9,7 +9,7 @@ import {
   DEMO_CLAIM_STALE_MS, DEMO_INTERVAL_MS, DEMO_WATCH_MS, headerStop, judge, stoppedRun, withLog,
   type DemoAccounting, type DemoHeader, type DemoRun, type DemoState,
 } from './domain.js';
-import type { DemoCustomer, DemoSap } from './sap.js';
+import { DEMO_DOCUMENT_TYPE, type DemoCustomer, type DemoSap } from './sap.js';
 
 export type DemoStore = {
   read(): Promise<DemoState>;
@@ -22,7 +22,12 @@ export type DemoSender = (input: Msg91PaymentReminderInput, beforeSend: () => Pr
 export type DemoDependencies = {
   /** Reasons the demo cannot be used yet, in plain words. Empty means ready. */
   problems(): string[];
-  invoices: string[];
+  /** Invoices created in SAP within this many days are listed automatically. */
+  recentDays: number;
+  /** The most recent invoices listed. Anything already switched on stays listed regardless. */
+  maxListed: number;
+  /** Invoices always listed, even when older than the window. */
+  alwaysListed: string[];
   /** Team numbers (digits with country code). A number from test SAP is used only if it is one of these. */
   recipients: string[];
   teamName: string;
@@ -45,8 +50,11 @@ export function createDemoService(deps: DemoDependencies) {
     const problems = deps.problems();
     if (problems.length) throw new HttpError(409, problems.join(' '));
   }
-  function assertInvoice(invoice: string) {
-    if (!deps.invoices.includes(invoice)) throw new HttpError(404, 'This invoice is not one of the test cases');
+  const sinceDay = () => new Date(now() - deps.recentDays * 86_400_000 + 19_800_000).toISOString().slice(0, 10);
+  /** An invoice is offered if it is a recent ordinary invoice, or one the demo has already handled or been told to keep. */
+  function isListed(header: DemoHeader, state: DemoState): boolean {
+    if (state[header.billingDocument] || deps.alwaysListed.includes(header.billingDocument)) return true;
+    return header.billingDocumentType === DEMO_DOCUMENT_TYPE && header.creationDate >= sinceDay();
   }
 
   async function look(invoice: string, header?: DemoHeader | null) {
@@ -136,7 +144,7 @@ export function createDemoService(deps: DemoDependencies) {
   /** Stops running invoices that SAP now shows as paid or cancelled, without waiting for the next message. */
   async function watchPayments(state: DemoState): Promise<void> {
     const at = now();
-    const running = deps.invoices.filter((invoice) => state[invoice]?.enabled && at - (watchedAt.get(invoice) ?? 0) >= DEMO_WATCH_MS);
+    const running = Object.keys(state).filter((invoice) => state[invoice]?.enabled && at - (watchedAt.get(invoice) ?? 0) >= DEMO_WATCH_MS);
     if (!running.length) return;
     running.forEach((invoice) => watchedAt.set(invoice, at));
     const headers = await deps.sap().headers(running);
@@ -162,10 +170,10 @@ export function createDemoService(deps: DemoDependencies) {
     ticking = true;
     try {
       const state = await deps.store.read();
-      if (!deps.invoices.some((invoice) => state[invoice]?.enabled)) return;
+      if (!Object.values(state).some((run) => run.enabled)) return;
       await watchPayments(state).catch((error) => console.error('Test demo payment check failed', error));
       const latest = await deps.store.read();
-      for (const invoice of deps.invoices) {
+      for (const invoice of Object.keys(latest)) {
         const run = latest[invoice];
         if (run?.enabled && run.nextAt && Date.parse(run.nextAt) <= now()) await sendDue(invoice);
       }
@@ -176,10 +184,10 @@ export function createDemoService(deps: DemoDependencies) {
 
   async function enable(invoice: string, actor: DemoActor) {
     assertReady();
-    assertInvoice(invoice);
-    const existing = (await deps.store.read())[invoice];
-    if (existing?.enabled) throw new HttpError(409, 'Reminders are already running for this invoice');
+    const state = await deps.store.read();
+    if (state[invoice]?.enabled) throw new HttpError(409, 'Reminders are already running for this invoice');
     const { sap, header, accounting } = await look(invoice);
+    if (!header || !isListed(header, state)) throw new HttpError(404, 'This invoice is not one of the recent test invoices');
     const verdict = judge(header, accounting);
     if (verdict.action !== 'send') throw new HttpError(409, `No reminder can start: ${verdict.note}`);
     const number = numberFor(await sap.customer(header!.soldToParty));
@@ -230,23 +238,27 @@ export function createDemoService(deps: DemoDependencies) {
     const state = await deps.store.read();
     const problems = deps.problems();
     let sapError: string | null = null;
-    let headers = new Map<string, DemoHeader>();
+    const listed = new Map<string, DemoHeader>();
     let sap: DemoSap | null = null;
+    const owed = new Map<string, DemoAccounting>();
     try {
       sap = deps.sap();
-      headers = await sap.headers(deps.invoices);
+      // New invoices show up by themselves: whatever SAP created recently, plus anything already in use.
+      for (const header of await sap.recent(sinceDay(), deps.maxListed)) listed.set(header.billingDocument, header);
+      const extra = [...new Set([...Object.keys(state), ...deps.alwaysListed])].filter((invoice) => !listed.has(invoice));
+      for (const [invoice, header] of await sap.headers(extra)) listed.set(invoice, header);
+      for (const invoice of extra) if (!listed.has(invoice)) listed.set(invoice, null as never);
+      for (const [invoice, answer] of await sap.accountingMany([...listed.values()].filter((header) => header && !headerStop(header)))) owed.set(invoice, answer);
     } catch (error) {
       sapError = error instanceof Error ? error.message : 'Test SAP could not be read';
     }
-    const invoices = await Promise.all(deps.invoices.map(async (invoice) => {
+    const order = [...listed.entries()].sort(([an, a], [bn, b]) => (b?.creationDate ?? '').localeCompare(a?.creationDate ?? '') || bn.localeCompare(an));
+    const invoices = await Promise.all(order.map(async ([invoice, found]) => {
       const run = state[invoice] ?? null;
-      const header = headers.get(invoice) ?? null;
+      const header = found ?? null;
       let customer = { name: '', phones: [] as string[] };
-      let accounting: DemoAccounting = { ok: false, reason: 'not read' };
-      if (sap && header) {
-        customer = await sap.customer(header.soldToParty).catch(() => ({ name: header.soldToParty, phones: [] }));
-        if (!headerStop(header)) accounting = await sap.accounting(header);
-      }
+      const accounting: DemoAccounting = owed.get(invoice) ?? { ok: false, reason: 'not read' };
+      if (sap && header) customer = await sap.customer(header.soldToParty).catch(() => ({ name: header.soldToParty, phones: [] }));
       const verdict = sapError
         ? { action: 'wait' as const, payment: 'unknown' as const, note: sapError }
         : judge(header, accounting, run?.enabled ? run.unlinkedBaseline : undefined);
