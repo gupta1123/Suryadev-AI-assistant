@@ -264,7 +264,8 @@ export function createDemoService(deps: DemoDependencies) {
       const extra = [...new Set([...Object.keys(state), ...deps.alwaysListed])].filter((invoice) => !listed.has(invoice));
       for (const [invoice, header] of await sap.headers(extra)) listed.set(invoice, header);
       for (const invoice of extra) if (!listed.has(invoice)) listed.set(invoice, null as never);
-      for (const [invoice, answer] of await sap.accountingMany([...listed.values()].filter((header) => header && !headerStop(header)))) owed.set(invoice, answer);
+      // Paid and cancelled invoices are read too, for their due date. `judge` stops them before looking at amounts.
+      for (const [invoice, answer] of await sap.accountingMany([...listed.values()].filter(Boolean))) owed.set(invoice, answer);
     } catch (error) {
       sapError = error instanceof Error ? error.message : 'Test SAP could not be read';
     }
@@ -290,7 +291,12 @@ export function createDemoService(deps: DemoDependencies) {
         note: verdict.note,
         owed: verdict.action === 'send' ? verdict.amount : verdict.action === 'stop' ? 0 : null,
         dueDate: accounting.ok ? accounting.dueDate : null,
-        unlinkedCredit: accounting.ok ? accounting.unlinkedCredit : 0,
+        paymentTerms: header?.paymentTerms || null,
+        // Days from the invoice date to SAP's due date: what the payment terms allow.
+        termDays: header && accounting.ok && accounting.dueDate
+          ? Math.round((Date.parse(accounting.dueDate) - Date.parse(header.billingDocumentDate)) / 86_400_000)
+          : null,
+        unlinkedCredit: accounting.ok && verdict.action !== 'stop' ? accounting.unlinkedCredit : 0,
         recipient: number?.to ? formatPhone(number.to) : null,
         recipientProblem: number && number.to === null ? number.why : null,
         run: run && {

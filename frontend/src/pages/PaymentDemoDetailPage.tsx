@@ -5,7 +5,7 @@ import { BackLink } from '../components/BackLink';
 import { PaymentPill } from '../components/EligibleInvoicePanel';
 import { ReminderText } from '../components/ReminderText';
 import {
-  DemoNotices, SwitchOnModal, canSwitchOn, countdown, daysPastDue, heldReason, indiaDay, lastSentAt, usePaymentDemo, type PaymentDemo,
+  DemoNotices, SwitchOnModal, canSwitchOn, countdown, daysPastDue, heldReason, indiaDay, lastSentAt, termDetail, termLabel, usePaymentDemo, type PaymentDemo,
 } from '../components/paymentDemo';
 import { Amount, Bubble, Journey, PhoneFrame, formatTime, rise, type JourneyItem, type PageTone } from '../components/statement';
 import { formatCurrency, formatDate, formatDateTime } from '../lib/format';
@@ -184,6 +184,7 @@ export function PaymentDemoStatement({ item, demo }: { item: PaymentDemoInvoice;
               <div><dt>Customer code</dt><dd>{item.customerNumber ?? '—'}</dd><small>In test SAP</small></div>
               <div><dt>WhatsApp</dt><dd className="mono">{recipient ?? '—'}</dd><small>{item.recipientProblem ?? 'Number saved in test SAP'}</small></div>
               <div><dt>Payment in SAP</dt><dd><PaymentPill state={item.payment} /></dd></div>
+              <div><dt>Payment terms</dt><dd>{termLabel(item)}</dd><small>{termDetail(item)}</small></div>
               <div><dt>Issued</dt><dd>{formatDate(item.invoiceDate)}</dd></div>
               <div><dt>Due date</dt><dd>{formatDate(item.dueDate)}</dd><small>Read from test SAP</small></div>
               {item.unlinkedCredit > 0 && (

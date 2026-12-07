@@ -106,6 +106,38 @@ export function daysPastDue(dueDate: string | null, now: number): number | null 
   return Math.round((Date.parse(`${indiaDay(new Date(now))}T00:00:00Z`) - Date.parse(`${dueDate}T00:00:00Z`)) / 86_400_000);
 }
 
+/** Only names the client has confirmed. Every other code is described by its days. */
+const CONFIRMED_TERM_NAMES: Record<string, string> = { Z001: 'Advance' };
+
+export function termLabel(item: PaymentDemoInvoice): string {
+  const code = item.paymentTerms;
+  if (!code) return 'Not set';
+  const name = CONFIRMED_TERM_NAMES[code];
+  if (name) return name;
+  if (item.termDays === null) return `${code} · days not known`;
+  if (item.termDays <= 0) return `Same day (${code})`;
+  return `${item.termDays} ${item.termDays === 1 ? 'day' : 'days'} (${code})`;
+}
+
+/** A second line for the term: the code behind a name, or what a named term means in days. */
+export function termDetail(item: PaymentDemoInvoice): string {
+  if (!item.paymentTerms || !CONFIRMED_TERM_NAMES[item.paymentTerms]) return 'Payment terms in SAP';
+  return item.termDays === 0 ? `${item.paymentTerms} · due same day` : item.paymentTerms;
+}
+
+export type DueGroup = 'overdue' | 'today' | 'later' | 'unknown' | 'closed';
+
+export const DUE_GROUP_LABEL: Record<DueGroup, string> = {
+  overdue: 'Overdue', today: 'Due today', later: 'Not yet due', unknown: 'No due date', closed: 'Paid or cancelled',
+};
+
+export function dueGroup(item: PaymentDemoInvoice, now: number): DueGroup {
+  if (item.payment === 'paid' || item.payment === 'cancelled') return 'closed';
+  const days = daysPastDue(item.dueDate, now);
+  if (days === null) return 'unknown';
+  return days > 0 ? 'overdue' : days === 0 ? 'today' : 'later';
+}
+
 export function latenessText(item: PaymentDemoInvoice, now: number): string {
   if (item.payment === 'paid') return 'Paid';
   if (item.payment === 'cancelled') return 'Cancelled';
@@ -169,6 +201,8 @@ export function SwitchOnModal({ demo }: { demo: PaymentDemo }) {
         <div><dt>Customer</dt><dd>{item.customerName ?? '—'}</dd></div>
         <div><dt>Invoice</dt><dd>{item.invoiceNumber}</dd></div>
         <div><dt>WhatsApp (from test SAP)</dt><dd>{item.recipient ?? '—'}</dd></div>
+        <div><dt>Payment terms</dt><dd>{termLabel(item)}</dd></div>
+        <div><dt>Due date</dt><dd>{formatDate(item.dueDate)} · {latenessText(item, demo.now)}</dd></div>
         <div className="pf-recap__key"><dt>Amount in the reminder</dt><dd>{formatCurrency(item.owed ?? 0)}</dd></div>
       </dl>
       <ReminderText customerName={item.customerName ?? undefined} amount={item.owed ?? 0} invoiceNumber={item.invoiceNumber} invoiceDate={item.invoiceDate} />

@@ -48,6 +48,7 @@ export function toHeader(row: ODataRecord): DemoHeader {
     companyCode: text(row.CompanyCode),
     fiscalYear: text(row.FiscalYear),
     accountingDocument: text(row.AccountingDocument),
+    paymentTerms: text(row.CustomerPaymentTerms),
     billingDocumentType: text(row.BillingDocumentType),
     creationDate: sapDay(row.CreationDate) ?? '',
   };

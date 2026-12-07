@@ -8,7 +8,7 @@ import { createDemoService, type DemoSender, type DemoStore } from './service.js
 const header = (over: Partial<DemoHeader> = {}): DemoHeader => ({
   billingDocument: '26ST000046', billingDocumentDate: '2026-12-02', gross: 88500, currency: 'INR', clearing: 'A', cancelled: false,
   soldToParty: '530234', payerParty: '530234', companyCode: '1000', fiscalYear: '2026', accountingDocument: '9400000125',
-  billingDocumentType: 'F2', creationDate: '2026-12-02', ...over,
+  billingDocumentType: 'F2', creationDate: '2026-12-02', paymentTerms: 'Z001', ...over,
 });
 const books = (over: Partial<Extract<DemoAccounting, { ok: true }>> = {}): DemoAccounting =>
   ({ ok: true, hasEntry: true, openAmount: 88500, dueDate: '2026-12-02', unlinkedCredit: 0, ...over });
@@ -252,4 +252,17 @@ test('a bad date or limit is refused and nothing is saved', async () => {
   await assert.rejects(w.service.saveSettings({ startDate: '2026-13-45', maxListed: null }, undefined), /real date/);
   await assert.rejects(w.service.saveSettings({ startDate: null, maxListed: 500 }, undefined), /from 5 to 50/);
   assert.deepEqual(w.saved(), { startDate: null, maxListed: null });
+});
+
+test('each invoice carries its payment terms and the days they allow, paid or cancelled ones too', async () => {
+  const w = world({ header: header({ paymentTerms: 'Z005', billingDocumentDate: '2026-12-02' }), accounting: books({ dueDate: '2027-01-16', unlinkedCredit: 500 }) });
+  const [open] = (await w.service.overview()).invoices;
+  assert.deepEqual([open?.paymentTerms, open?.termDays, open?.dueDate], ['Z005', 45, '2027-01-16']);
+  w.sap.header = header({ paymentTerms: 'Z005', clearing: 'C' });
+  const [paid] = (await w.service.overview()).invoices;
+  assert.deepEqual([paid?.action, paid?.owed, paid?.termDays, paid?.unlinkedCredit], ['stop', 0, 45, 0]);
+  w.sap.header = header({ paymentTerms: '' });
+  w.sap.accounting = books({ dueDate: null });
+  const [none] = (await w.service.overview()).invoices;
+  assert.deepEqual([none?.paymentTerms, none?.termDays], [null, null]);
 });

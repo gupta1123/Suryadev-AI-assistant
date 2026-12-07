@@ -22,6 +22,8 @@ export type DemoHeader = {
   fiscalYear: string;
   accountingDocument: string;
   billingDocumentType: string;
+  /** SAP payment-terms code, for example Z001. Empty when SAP has none. */
+  paymentTerms: string;
   /** The day the document was created in SAP (yyyy-mm-dd). */
   creationDate: string;
 };

@@ -749,6 +749,9 @@ export type PaymentDemoInvoice = {
   note: string;
   owed: number | null;
   dueDate: string | null;
+  paymentTerms: string | null;
+  /** Days from the invoice date to the due date. Null when SAP gives no due date. */
+  termDays: number | null;
   unlinkedCredit: number;
   /** The customer's number in test SAP, which is where reminders go. */
   recipient: string | null;
