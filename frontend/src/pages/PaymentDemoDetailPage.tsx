@@ -188,7 +188,7 @@ export function PaymentDemoStatement({ item, demo }: { item: PaymentDemoInvoice;
               <div><dt>Issued</dt><dd>{formatDate(item.invoiceDate)}</dd></div>
               <div><dt>Due date</dt><dd>{formatDate(item.dueDate)}</dd><small>Read from test SAP</small></div>
               {item.unlinkedCredit > 0 && (
-                <div className="dd-facts__wide"><dt>Received but not linked to an invoice</dt><dd>{formatCurrency(item.unlinkedCredit)}</dd><small>This customer's money that SAP has not matched to any invoice. More of it arriving holds reminders back.</small></div>
+                <div className="dd-facts__wide"><dt>Received but not linked to an invoice</dt><dd>{formatCurrency(item.unlinkedCredit)}</dd><small>Money received from this customer, not yet matched to a bill. Reminders pause if it covers what is owed, or if more of it arrives.</small></div>
               )}
             </dl>
             {history.length > 0 && (

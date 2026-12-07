@@ -38,7 +38,7 @@ export type DemoVerdict =
   /** Reminders must end for good. */
   | { action: 'stop'; reason: 'paid' | 'cancelled'; payment: DemoPayment; note: string }
   /** Nothing is sent this time, but reminders stay switched on. */
-  | { action: 'wait'; payment: DemoPayment; note: string }
+  | { action: 'wait'; payment: DemoPayment; note: string; amount?: number }
   | { action: 'send'; payment: 'not_paid' | 'partly_paid'; amount: number; note: string };
 
 const rupees = (value: number) => `₹${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(value)}`;
@@ -77,9 +77,16 @@ export function judge(header: DemoHeader | null, accounting: DemoAccounting, unl
     return { action: 'wait', payment: 'partly_paid', note: 'SAP says partly paid, but the amount received could not be matched' };
   }
   const payment = partly ? 'partly_paid' : 'not_paid';
+  // The customer may already have paid: never chase them while their unmatched money covers what is owed.
+  if (accounting.unlinkedCredit >= open - 0.5) {
+    return {
+      action: 'wait', payment, amount: open,
+      note: `${rupees(accounting.unlinkedCredit)} received from this customer is not yet matched to a bill. Match it in SAP before reminding`,
+    };
+  }
   if (unlinkedBaseline !== undefined && accounting.unlinkedCredit > unlinkedBaseline + 0.5) {
     return {
-      action: 'wait', payment,
+      action: 'wait', payment, amount: open,
       note: `${rupees(accounting.unlinkedCredit - unlinkedBaseline)} was received from this customer but is not linked to an invoice`,
     };
   }

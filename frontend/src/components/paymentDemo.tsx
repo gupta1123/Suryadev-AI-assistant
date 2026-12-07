@@ -166,7 +166,10 @@ export function journeyLabel(item: PaymentDemoInvoice, now: number): { label: st
   if (run?.enabled) return { label: 'In progress', tone: 'live', detail: `${sent} · next ${countdown(run.nextAt, now)}` };
   if (item.payment === 'paid') return { label: 'Paid', tone: 'paid', detail: run ? sent : 'No reminder needed' };
   if (item.payment === 'cancelled') return { label: 'Cancelled', tone: 'done', detail: run ? sent : 'Never reminded' };
-  if (item.action === 'wait') return { label: 'Held back', tone: 'paused', detail: 'See details' };
+  if (item.action === 'wait') {
+    const covered = item.owed !== null && item.unlinkedCredit >= item.owed - 0.5;
+    return { label: 'Held back', tone: 'paused', detail: covered ? 'Money not matched in SAP' : 'See details' };
+  }
   if (run?.stopped) return { label: 'Stopped', tone: 'paused', detail: `${sent}${run.stopped.by ? ` · by ${run.stopped.by}` : ''}` };
   return { label: 'Not started', tone: 'done', detail: 'Reminders off' };
 }

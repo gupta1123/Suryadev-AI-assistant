@@ -266,3 +266,23 @@ test('each invoice carries its payment terms and the days they allow, paid or ca
   const [none] = (await w.service.overview()).invoices;
   assert.deepEqual([none?.paymentTerms, none?.termDays], [null, null]);
 });
+
+test('unmatched money that covers what is owed holds the reminder, even if it was there before', async () => {
+  const held = (credit: number, open = 29500) => judge(header({ gross: 29500 }), books({ openAmount: open, unlinkedCredit: credit })).action;
+  assert.equal(held(29500), 'wait');
+  assert.equal(held(40000), 'wait');
+  assert.equal(held(16225), 'send');
+  assert.equal(held(0), 'send');
+  // It is compared with the balance still owed, not the invoice total.
+  assert.equal(judge(header({ gross: 29500, clearing: 'B' }), books({ openAmount: 10000, unlinkedCredit: 16225 })).action, 'wait');
+
+  const w = world({ accounting: books({ unlinkedCredit: 88500 }) });
+  await assert.rejects(w.service.enable('26ST000046', undefined), /not yet matched/);
+  assert.equal(w.sent.length, 0);
+  const [item] = (await w.service.overview()).invoices;
+  assert.deepEqual([item?.action, item?.owed, item?.unlinkedCredit], ['wait', 88500, 88500]);
+  // Once it is matched elsewhere in SAP, reminders can start.
+  w.sap.accounting = books({ unlinkedCredit: 0 });
+  await w.service.enable('26ST000046', undefined);
+  assert.equal(w.sent.length, 1);
+});

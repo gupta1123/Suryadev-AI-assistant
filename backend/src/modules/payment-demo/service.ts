@@ -289,7 +289,7 @@ export function createDemoService(deps: DemoDependencies) {
         payment: verdict.payment,
         action: verdict.action,
         note: verdict.note,
-        owed: verdict.action === 'send' ? verdict.amount : verdict.action === 'stop' ? 0 : null,
+        owed: verdict.action === 'stop' ? 0 : verdict.amount ?? null,
         dueDate: accounting.ok ? accounting.dueDate : null,
         paymentTerms: header?.paymentTerms || null,
         // Days from the invoice date to SAP's due date: what the payment terms allow.
