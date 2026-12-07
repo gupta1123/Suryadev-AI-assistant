@@ -72,7 +72,6 @@ let sap: ReturnType<typeof createDemoSap> | undefined;
 export const demoService = createDemoService({
   problems: demoProblems,
   recentDays: env.PAYMENT_DEMO_RECENT_DAYS,
-  maxListed: env.PAYMENT_DEMO_MAX_LISTED,
   settings,
   alwaysListed: env.PAYMENT_DEMO_INVOICES.split(',').map((value) => value.trim()).filter((value) => /^[A-Za-z0-9]{1,20}$/.test(value)),
   recipients: [...whatsappTestRecipients],

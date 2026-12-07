@@ -51,7 +51,7 @@ test('balance counts only open lines that belong to the invoice', () => {
 });
 
 function world(options: { header?: DemoHeader; accounting?: DemoAccounting; problems?: string[]; ok?: boolean; phones?: string[]; others?: DemoHeader[] } = {}) {
-  const sap = { header: options.header ?? header(), accounting: options.accounting ?? books(), phones: options.phones ?? ['919000000001'], others: options.others ?? [] };
+  const sap = { header: options.header ?? header(), accounting: options.accounting ?? books(), phones: options.phones ?? ['919000000001'], others: options.others ?? [], unposted: [] as string[] };
   let clock = Date.parse('2026-12-03T06:00:00Z');
   let state: DemoState = {};
   const sent: { to: string; amount: string }[] = [];
@@ -63,7 +63,8 @@ function world(options: { header?: DemoHeader; accounting?: DemoAccounting; prob
     headers: async (ids) => new Map([sap.header, ...sap.others].filter((h) => ids.includes(h.billingDocument)).map((h) => [h.billingDocument, h])),
     recent: async (since) => [sap.header, ...sap.others].filter((h) => h.billingDocumentType === 'F2' && h.creationDate >= since)
       .sort((a, b) => b.creationDate.localeCompare(a.creationDate) || b.billingDocument.localeCompare(a.billingDocument)),
-    accountingMany: async (list) => new Map(list.map((h) => [h.billingDocument, sap.accounting])),
+    accountingMany: async (list) => new Map(list.map((h) => [h.billingDocument, sap.unposted.includes(h.billingDocument) ? books({ hasEntry: false, openAmount: 0, dueDate: null }) : sap.accounting])),
+    customersMany: async (numbers) => new Map(numbers.map((n) => [n, { name: 'Thangam Traders', phones: sap.phones }])),
     customer: async () => ({ name: 'Thangam Traders', phones: sap.phones }),
     accounting: async () => sap.accounting,
   };
@@ -75,7 +76,7 @@ function world(options: { header?: DemoHeader; accounting?: DemoAccounting; prob
   const problems = options.problems ?? [];
   let saved = parseDemoSettings(null);
   const chosen = { read: async () => saved, update: async (change: (s: typeof saved) => typeof saved) => (saved = change(saved)) };
-  const service = createDemoService({ problems: () => problems, recentDays: 14, maxListed: 30, settings: chosen, alwaysListed: [], recipients: ['919000000001', '919000000002'], teamName: 'Team', sap: () => reader, store, send, now: () => clock });
+  const service = createDemoService({ problems: () => problems, recentDays: 14, settings: chosen, alwaysListed: [], recipients: ['919000000001', '919000000002'], teamName: 'Team', sap: () => reader, store, send, now: () => clock });
   const pass = async (ms: number) => { clock += ms; await service.tick(); };
   return { service, sap, sent, pass, problems, saved: () => saved, run: () => state['26ST000046']! };
 }
@@ -219,39 +220,40 @@ test('an invoice that is already running stays listed after it ages out', async 
   assert.deepEqual((await w.service.overview()).invoices.map((i) => i.invoiceNumber), ['26ST000046']);
 });
 
-test('the start date and the limit can be changed from the screen, and put back', async () => {
-  const w = world({ others: [
-    header({ billingDocument: '26ST000043', creationDate: '2026-11-04', accountingDocument: '9400000100' }),
-    header({ billingDocument: '26ST000034', creationDate: '2026-10-06', accountingDocument: '9400000101' }),
-    header({ billingDocument: '26ST000010', creationDate: '2026-05-20', accountingDocument: '9400000102' }),
-  ] });
-  const ids = async () => (await w.service.overview()).invoices.map((i) => i.invoiceNumber);
-  assert.deepEqual(await ids(), ['26ST000046']);
-  const wide = await w.service.saveSettings({ startDate: '2026-10-20', maxListed: null }, undefined);
+test('the start date can be changed from the screen and put back, with no limit on the number shown', async () => {
+  const many = Array.from({ length: 120 }, (_, n) => header({ billingDocument: `26SX${String(n).padStart(6, '0')}`, creationDate: '2026-05-20', accountingDocument: `95${n}` }));
+  const w = world({ others: [header({ billingDocument: '26ST000043', creationDate: '2026-11-04', accountingDocument: '9400000100' }), ...many] });
+  assert.deepEqual((await w.service.overview()).invoices.map((i) => i.invoiceNumber), ['26ST000046']);
+  const wide = await w.service.saveSettings({ startDate: '2026-10-20' }, undefined);
   assert.deepEqual(wide.invoices.map((i) => i.invoiceNumber), ['26ST000046', '26ST000043']);
-  assert.equal(wide.settings.startDate, '2026-10-20');
   assert.equal(wide.settings.startDateChosen, true);
-  assert.deepEqual((await w.service.saveSettings({ startDate: '2026-01-01', maxListed: null }, undefined)).invoices.length, 4);
-  // A low limit cuts the list and says so.
-  const cut = await w.service.saveSettings({ startDate: '2026-01-01', maxListed: 5 }, undefined);
-  assert.equal(cut.truncated, false);
-  w.sap.others.push(...[1, 2, 3, 4].map((n) => header({ billingDocument: `26ST0001${n}`, creationDate: '2026-12-01', accountingDocument: `94000002${n}` })));
-  const over = await w.service.overview();
-  assert.equal(over.invoices.length, 5);
-  assert.equal(over.truncated, true);
-  // Back to the default.
-  const back = await w.service.saveSettings({ startDate: null, maxListed: null }, undefined);
+  assert.equal((await w.service.saveSettings({ startDate: '2026-01-01' }, undefined)).invoices.length, 122);
+  const back = await w.service.saveSettings({ startDate: null }, undefined);
   assert.equal(back.settings.startDateChosen, false);
-  assert.equal(back.settings.maxListed, 30);
+  assert.equal(back.invoices.length, 1);
 });
 
-test('a bad date or limit is refused and nothing is saved', async () => {
+test('a bad date is refused and nothing is saved', async () => {
   const w = world();
-  await assert.rejects(w.service.saveSettings({ startDate: '2999-01-01', maxListed: null }, undefined), /future/);
-  await assert.rejects(w.service.saveSettings({ startDate: '2020-01-01', maxListed: null }, undefined), /earliest/);
-  await assert.rejects(w.service.saveSettings({ startDate: '2026-13-45', maxListed: null }, undefined), /real date/);
-  await assert.rejects(w.service.saveSettings({ startDate: null, maxListed: 500 }, undefined), /from 5 to 50/);
-  assert.deepEqual(w.saved(), { startDate: null, maxListed: null });
+  await assert.rejects(w.service.saveSettings({ startDate: '2999-01-01' }, undefined), /future/);
+  await assert.rejects(w.service.saveSettings({ startDate: '2020-01-01' }, undefined), /earliest/);
+  await assert.rejects(w.service.saveSettings({ startDate: '2026-13-45' }, undefined), /real date/);
+  assert.deepEqual(w.saved(), { startDate: null });
+});
+
+test('an invoice that never reached the accounts is not shown, unless it was already switched on', async () => {
+  const w = world({ others: [header({ billingDocument: '26ST000038', accountingDocument: '9400000103' })] });
+  w.sap.unposted.push('26ST000038');
+  const view = await w.service.overview();
+  assert.deepEqual(view.invoices.map((i) => i.invoiceNumber), ['26ST000046']);
+  assert.equal(view.notPosted, 1);
+  await w.service.enable('26ST000046', undefined);
+  w.sap.unposted.push('26ST000046');
+  assert.deepEqual((await w.service.overview()).invoices.map((i) => i.invoiceNumber), ['26ST000046']);
+  // A failed accounting read hides nothing.
+  w.sap.unposted.length = 0;
+  w.sap.accounting = { ok: false, reason: 'timeout' };
+  assert.equal((await w.service.overview()).invoices.length, 2);
 });
 
 test('each invoice carries its payment terms and the days they allow, paid or cancelled ones too', async () => {

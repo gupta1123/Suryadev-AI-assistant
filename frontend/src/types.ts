@@ -764,16 +764,12 @@ export type PaymentDemoOverview = {
   problems: string[];
   sapError: string | null;
   intervalMinutes: number;
-  /** True when more invoices matched than the limit allows, so the oldest are left off. */
-  truncated: boolean;
+  /** Invoices left off because they are not in SAP's accounts yet. */
+  notPosted: number;
   settings: {
     startDate: string;
     startDateChosen: boolean;
     defaultStartDate: string;
-    maxListed: number;
-    maxListedChosen: boolean;
-    defaultMaxListed: number;
-    limitRange: { min: number; max: number };
     earliestStartDate: string;
     today: string;
   };

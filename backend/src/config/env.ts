@@ -94,7 +94,6 @@ const envSchema = z.object({
   // Extra invoices that are always listed. Recent test invoices are found by themselves and need no entry here.
   PAYMENT_DEMO_INVOICES: z.string().default(''),
   PAYMENT_DEMO_RECENT_DAYS: z.coerce.number().int().min(1).max(60).default(14),
-  PAYMENT_DEMO_MAX_LISTED: z.coerce.number().int().min(5).max(100).default(30),
   MSG91_PAYMENT_TEMPLATE_NAME: z.string().min(1).default('payment_reminder_v3'),
   MSG91_PAYMENT_TEMPLATE_LANGUAGE: z.string().min(1).default('en'),
   PAYMENT_FIRST_REMINDER_DELAY_SECONDS: z.coerce.number().int().min(5).max(86400).default(120),

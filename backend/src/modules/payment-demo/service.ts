@@ -6,7 +6,7 @@ import { HttpError } from '../../lib/http.js';
 import type { Msg91PaymentReminderInput, Msg91SendResult } from '../invoice-delivery/msg91-client.js';
 import { formatInvoiceAmount, formatInvoiceDate, formatPhone } from '../invoice-delivery/policy.js';
 import {
-  DEMO_CLAIM_STALE_MS, DEMO_EARLIEST_START, DEMO_INTERVAL_MS, DEMO_LIMIT_RANGE, DEMO_WATCH_MS, headerStop, judge, stoppedRun, withLog,
+  DEMO_CLAIM_STALE_MS, DEMO_EARLIEST_START, DEMO_INTERVAL_MS, DEMO_WATCH_MS, headerStop, judge, stoppedRun, withLog,
   type DemoAccounting, type DemoHeader, type DemoRun, type DemoSettings, type DemoState,
 } from './domain.js';
 import { DEMO_DOCUMENT_TYPE, type DemoCustomer, type DemoSap } from './sap.js';
@@ -29,8 +29,6 @@ export type DemoDependencies = {
   problems(): string[];
   /** Used until someone chooses a start date: invoices created within this many days are listed. */
   recentDays: number;
-  /** Used until someone chooses a limit: the most recent invoices listed. Anything switched on stays listed regardless. */
-  maxListed: number;
   settings: DemoSettingsStore;
   /** Invoices always listed, even when older than the window. */
   alwaysListed: string[];
@@ -60,7 +58,7 @@ export function createDemoService(deps: DemoDependencies) {
   const today = () => new Date(now() + 19_800_000).toISOString().slice(0, 10);
   async function window() {
     const chosen = await deps.settings.read();
-    return { since: chosen.startDate ?? defaultStart(), limit: chosen.maxListed ?? deps.maxListed, chosen };
+    return { since: chosen.startDate ?? defaultStart(), chosen };
   }
   /** An invoice is offered if it is a recent ordinary invoice, or one the demo has already handled or been told to keep. */
   function isListed(header: DemoHeader, state: DemoState, since: string): boolean {
@@ -251,16 +249,12 @@ export function createDemoService(deps: DemoDependencies) {
     let sapError: string | null = null;
     const listed = new Map<string, DemoHeader>();
     let sap: DemoSap | null = null;
-    let truncated = false;
     const view = await window();
     const owed = new Map<string, DemoAccounting>();
     try {
       sap = deps.sap();
       // New invoices show up by themselves: whatever SAP created recently, plus anything already in use.
-      // One extra is asked for only to learn whether the limit cut something off.
-      const found = await sap.recent(view.since, view.limit + 1);
-      truncated = found.length > view.limit;
-      for (const header of found.slice(0, view.limit)) listed.set(header.billingDocument, header);
+      for (const header of await sap.recent(view.since)) listed.set(header.billingDocument, header);
       const extra = [...new Set([...Object.keys(state), ...deps.alwaysListed])].filter((invoice) => !listed.has(invoice));
       for (const [invoice, header] of await sap.headers(extra)) listed.set(invoice, header);
       for (const invoice of extra) if (!listed.has(invoice)) listed.set(invoice, null as never);
@@ -269,13 +263,24 @@ export function createDemoService(deps: DemoDependencies) {
     } catch (error) {
       sapError = error instanceof Error ? error.message : 'Test SAP could not be read';
     }
+    // Invoices that never reached SAP's accounts have no due date and no amount owed, so they are not shown.
+    // Only a successful accounting read can hide one, and anything switched on before stays visible.
+    let notPosted = 0;
+    for (const invoice of [...listed.keys()]) {
+      const answer = owed.get(invoice);
+      if (answer?.ok && !answer.hasEntry && !state[invoice]) {
+        listed.delete(invoice);
+        notPosted += 1;
+      }
+    }
+    let parties = new Map<string, DemoCustomer>();
+    if (sap) parties = await sap.customersMany([...listed.values()].filter(Boolean).map((header) => header.soldToParty)).catch(() => new Map<string, DemoCustomer>());
     const order = [...listed.entries()].sort(([an, a], [bn, b]) => (b?.creationDate ?? '').localeCompare(a?.creationDate ?? '') || bn.localeCompare(an));
-    const invoices = await Promise.all(order.map(async ([invoice, found]) => {
+    const invoices = order.map(([invoice, found]) => {
       const run = state[invoice] ?? null;
       const header = found ?? null;
-      let customer = { name: '', phones: [] as string[] };
       const accounting: DemoAccounting = owed.get(invoice) ?? { ok: false, reason: 'not read' };
-      if (sap && header) customer = await sap.customer(header.soldToParty).catch(() => ({ name: header.soldToParty, phones: [] }));
+      const customer: DemoCustomer = header ? parties.get(header.soldToParty) ?? { name: header.soldToParty, phones: [] } : { name: '', phones: [] };
       const verdict = sapError
         ? { action: 'wait' as const, payment: 'unknown' as const, note: sapError }
         : judge(header, accounting, run?.enabled ? run.unlinkedBaseline : undefined);
@@ -304,21 +309,18 @@ export function createDemoService(deps: DemoDependencies) {
           enabledAt: run.enabledAt, stopped: run.stopped, log: [...run.log].reverse(),
         },
       };
-    }));
+    });
     return {
       ready: problems.length === 0,
       problems,
       sapError,
       intervalMinutes: DEMO_INTERVAL_MS / 60_000,
-      truncated,
+      /** Left off because they are not in SAP's accounts yet. */
+      notPosted,
       settings: {
         startDate: view.since,
         startDateChosen: view.chosen.startDate !== null,
         defaultStartDate: defaultStart(),
-        maxListed: view.limit,
-        maxListedChosen: view.chosen.maxListed !== null,
-        defaultMaxListed: deps.maxListed,
-        limitRange: DEMO_LIMIT_RANGE,
         earliestStartDate: DEMO_EARLIEST_START,
         today: today(),
       },
@@ -326,19 +328,16 @@ export function createDemoService(deps: DemoDependencies) {
     };
   }
 
-  /** `null` puts a choice back to the server's default. Only these two things can be changed. */
-  async function saveSettings(change: { startDate: string | null; maxListed: number | null }, actor: DemoActor) {
-    const { startDate, maxListed } = change;
+  /** `null` goes back to the server's default. The start date is the only thing that can be changed. */
+  async function saveSettings(change: { startDate: string | null }, actor: DemoActor) {
+    const { startDate } = change;
     if (startDate !== null) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || Number.isNaN(Date.parse(`${startDate}T00:00:00Z`))) throw new HttpError(400, 'Choose a real date');
       if (startDate < DEMO_EARLIEST_START) throw new HttpError(400, `The earliest date allowed is ${DEMO_EARLIEST_START}`);
       if (startDate > today()) throw new HttpError(400, 'The date cannot be in the future');
     }
-    if (maxListed !== null && (!Number.isInteger(maxListed) || maxListed < DEMO_LIMIT_RANGE.min || maxListed > DEMO_LIMIT_RANGE.max)) {
-      throw new HttpError(400, `Choose a number from ${DEMO_LIMIT_RANGE.min} to ${DEMO_LIMIT_RANGE.max}`);
-    }
-    await deps.settings.update(() => ({ startDate, maxListed }));
-    await deps.audit?.('payment_demo_settings_changed', `${startDate ?? 'default'} / ${maxListed ?? 'default'}`, actor?.username ?? null);
+    await deps.settings.update(() => ({ startDate }));
+    await deps.audit?.('payment_demo_settings_changed', startDate ?? 'default', actor?.username ?? null);
     return overview();
   }
 

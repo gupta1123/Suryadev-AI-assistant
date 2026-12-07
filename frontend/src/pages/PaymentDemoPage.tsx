@@ -108,7 +108,7 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
           ))}
         </div>
         {demo.data && (
-          <p className="list-summary">Showing invoices created since <strong>{formatDate(demo.data.settings.startDate)}</strong>{demo.data.truncated ? <>, newest {demo.data.settings.maxListed} only. Open <strong>Settings</strong> to see more</> : null}.</p>
+          <p className="list-summary">Showing invoices created since <strong>{formatDate(demo.data.settings.startDate)}</strong>.</p>
         )}
         {unpaid.length > 0 && (
           <p className="list-summary"><strong>{formatCurrency(unpaid.reduce((sum, item) => sum + (item.owed ?? 0), 0))}</strong> still to pay across {unpaid.length} {unpaid.length === 1 ? 'invoice' : 'invoices'}</p>

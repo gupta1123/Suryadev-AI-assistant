@@ -7,7 +7,19 @@ const PARTNER = 'API_BUSINESS_PARTNER';
 const ACCOUNTING = 'API_OPLACCTGDOCITEMCUBE_SRV';
 const ITEMS = 'A_OperationalAcctgDocItemCube';
 const CUSTOMER_FRESH_MS = 60_000;
-const ACCOUNTING_CHUNK = 6;
+const ACCOUNTING_CHUNK = 15;
+const CUSTOMER_CHUNK = 20;
+/** How many batches are read from SAP at the same time. */
+const PARALLEL_READS = 5;
+
+async function inBatches<T>(items: T[], size: number, work: (batch: T[]) => Promise<void>): Promise<void> {
+  const batches: T[][] = [];
+  for (let at = 0; at < items.length; at += size) batches.push(items.slice(at, at + size));
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(PARALLEL_READS, batches.length) }, async () => {
+    while (next < batches.length) await work(batches[next++]!);
+  }));
+}
 
 type Reader = Pick<SapODataClient, 'collection'>;
 
@@ -15,9 +27,11 @@ export type DemoCustomer = { name: string; phones: string[] };
 
 export type DemoSap = {
   headers(invoices: string[]): Promise<Map<string, DemoHeader>>;
-  /** Invoices created in SAP on or after `since` (yyyy-mm-dd), newest first. */
-  recent(since: string, limit: number): Promise<DemoHeader[]>;
+  /** Every invoice created in SAP on or after `since` (yyyy-mm-dd), newest first. */
+  recent(since: string): Promise<DemoHeader[]>;
   customer(customerNumber: string): Promise<DemoCustomer>;
+  /** The same answer as `customer`, for many customers in a few SAP reads. */
+  customersMany(customerNumbers: string[]): Promise<Map<string, DemoCustomer>>;
   accounting(header: DemoHeader): Promise<DemoAccounting>;
   /** The same answer as `accounting`, for many invoices in a few SAP reads. */
   accountingMany(headers: DemoHeader[]): Promise<Map<string, DemoAccounting>>;
@@ -98,32 +112,51 @@ export function createDemoSap(billing: () => Reader, accounting: () => Reader): 
       return new Map(rows.map((row) => [text(row.BillingDocument), toHeader(row)]));
     },
 
-    async recent(since, limit) {
+    async recent(since) {
       const rows = await billing().collection(BILLING, 'A_BillingDocument', {
         filter: `BillingDocumentType eq '${DEMO_DOCUMENT_TYPE}' and CreationDate ge datetime'${since}T00:00:00'`,
         orderBy: 'CreationDate desc,CreationTime desc,BillingDocument desc',
-        top: limit,
       });
       return rows.map(toHeader);
     },
 
     async customer(customerNumber) {
-      const known = customers.get(customerNumber);
-      if (known && Date.now() - known.at < CUSTOMER_FRESH_MS) return known.value;
-      const client = billing();
-      const [partner] = await client.collection(PARTNER, 'A_BusinessPartner', { filter: `BusinessPartner eq ${quote(customerNumber)}`, top: 1 });
-      const addresses = await client.collection(PARTNER, 'A_BusinessPartnerAddress', { filter: `BusinessPartner eq ${quote(customerNumber)}` });
-      const rows = addresses.length
-        ? await client.collection(PARTNER, 'A_AddressPhoneNumber', { filter: addresses.map((row) => `AddressID eq ${quote(text(row.AddressID))}`).join(' or ') })
-        : [];
-      const phones = rows.map((row) => text(row.InternationalPhoneNumber || row.PhoneNumber).replace(/\D/g, ''))
-        .filter(Boolean).map((digits) => (digits.length === 10 ? `91${digits}` : digits));
-      const found = {
-        name: text(partner?.BusinessPartnerFullName) || text(partner?.OrganizationBPName1) || customerNumber,
-        phones: [...new Set(phones)],
-      };
-      if (partner) customers.set(customerNumber, { at: Date.now(), value: found });
-      return found;
+      return (await this.customersMany([customerNumber])).get(customerNumber) ?? { name: customerNumber, phones: [] };
+    },
+
+    async customersMany(customerNumbers) {
+      const answers = new Map<string, DemoCustomer>();
+      const unknown = [...new Set(customerNumbers)].filter((number) => {
+        const known = customers.get(number);
+        if (!known || Date.now() - known.at >= CUSTOMER_FRESH_MS) return true;
+        answers.set(number, known.value);
+        return false;
+      });
+      await inBatches(unknown, CUSTOMER_CHUNK, async (batch) => {
+        const client = billing();
+        const either = (field: string, values: string[]) => values.map((value) => `${field} eq ${quote(value)}`).join(' or ');
+        const [partners, addresses] = await Promise.all([
+          client.collection(PARTNER, 'A_BusinessPartner', { filter: either('BusinessPartner', batch) }),
+          client.collection(PARTNER, 'A_BusinessPartnerAddress', { filter: either('BusinessPartner', batch) }),
+        ]);
+        const rows = addresses.length
+          ? await client.collection(PARTNER, 'A_AddressPhoneNumber', { filter: either('AddressID', addresses.map((row) => text(row.AddressID))) })
+          : [];
+        for (const number of batch) {
+          const partner = partners.find((row) => text(row.BusinessPartner) === number);
+          const own = new Set(addresses.filter((row) => text(row.BusinessPartner) === number).map((row) => text(row.AddressID)));
+          const phones = rows.filter((row) => own.has(text(row.AddressID)))
+            .map((row) => text(row.InternationalPhoneNumber || row.PhoneNumber).replace(/\D/g, ''))
+            .filter(Boolean).map((digits) => (digits.length === 10 ? `91${digits}` : digits));
+          const found = {
+            name: text(partner?.BusinessPartnerFullName) || text(partner?.OrganizationBPName1) || number,
+            phones: [...new Set(phones)],
+          };
+          if (partner) customers.set(number, { at: Date.now(), value: found });
+          answers.set(number, found);
+        }
+      });
+      return answers;
     },
 
     async accounting(header) {
@@ -137,9 +170,8 @@ export function createDemoSap(billing: () => Reader, accounting: () => Reader): 
         answers.set(header.billingDocument, { ok: true, hasEntry: false, openAmount: 0, dueDate: null, unlinkedCredit: 0 });
         return false;
       });
-      // A few invoices at a time keeps each SAP request short.
-      for (let at = 0; at < readable.length; at += ACCOUNTING_CHUNK) {
-        const chunk = readable.slice(at, at + ACCOUNTING_CHUNK);
+      // Batches keep each SAP request short; several run side by side so a long list still loads in time.
+      await inBatches(readable, ACCOUNTING_CHUNK, async (chunk) => {
         try {
           const client = accounting();
           const lines = (filter: string) => client.collection(ACCOUNTING, ITEMS, { filter: `FinancialAccountType eq 'D' and (${filter})` });
@@ -161,7 +193,7 @@ export function createDemoSap(billing: () => Reader, accounting: () => Reader): 
           const reason = error instanceof Error ? error.message : 'unknown SAP error';
           for (const header of chunk) answers.set(header.billingDocument, { ok: false, reason });
         }
-      }
+      });
       return answers;
     },
   };

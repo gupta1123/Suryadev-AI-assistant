@@ -66,12 +66,12 @@ export function usePaymentDemo() {
     settingsOpen,
     openSettings: () => setSettingsOpen(true),
     closeSettings: () => setSettingsOpen(false),
-    /** Saves the two choices (null puts one back to its default) and shows the new list straight away. */
-    async saveSettings(startDate: string | null, maxListed: number | null) {
+    /** Saves the start date (null goes back to the default) and shows the new list straight away. */
+    async saveSettings(startDate: string | null) {
       setBusy('settings');
       setActionError('');
       try {
-        setData(await apiRequest<PaymentDemoOverview>('/payment-demo/settings', { method: 'PUT', body: JSON.stringify({ startDate, maxListed }) }));
+        setData(await apiRequest<PaymentDemoOverview>('/payment-demo/settings', { method: 'PUT', body: JSON.stringify({ startDate }) }));
         setSettingsOpen(false);
       } catch (problem) {
         setActionError(toMessage(problem));
@@ -235,13 +235,10 @@ export function SettingsPanel({ demo }: { demo: PaymentDemo }) {
 
 function SettingsForm({ demo, current }: { demo: PaymentDemo; current: PaymentDemoOverview['settings'] }) {
   const [start, setStart] = useState(current.startDate);
-  const [limit, setLimit] = useState(String(current.maxListed));
   const saving = demo.busy === 'settings';
-  const number = Number(limit);
-  const limitOk = Number.isInteger(number) && number >= current.limitRange.min && number <= current.limitRange.max;
   const startOk = /^\d{4}-\d{2}-\d{2}$/.test(start) && start >= current.earliestStartDate && start <= current.today;
   const earlierThanLive = startOk && start < LIVE_REMINDER_START;
-  const unchanged = start === current.startDate && number === current.maxListed;
+  const unchanged = start === current.startDate;
   const shortcuts: Array<{ label: string; day: string }> = [
     { label: `Same as live reminders (${dayLabel(LIVE_REMINDER_START)})`, day: LIVE_REMINDER_START },
     { label: 'Start of 2026 (1 Jan)', day: '2026-01-01' },
@@ -255,10 +252,10 @@ function SettingsForm({ demo, current }: { demo: PaymentDemo; current: PaymentDe
       onClose={demo.closeSettings}
       footer={(
         <>
-          <button className="button button--secondary" type="button" disabled={saving} onClick={() => demo.saveSettings(null, null)} title="Go back to the server's own choices">
+          <button className="button button--secondary" type="button" disabled={saving} onClick={() => demo.saveSettings(null)} title="Go back to the server's own choices">
             <RotateCcw size={14} aria-hidden="true" /> Reset to default
           </button>
-          <button className="button button--primary" type="button" disabled={saving || !startOk || !limitOk || unchanged} onClick={() => demo.saveSettings(start, number)}>
+          <button className="button button--primary" type="button" disabled={saving || !startOk || unchanged} onClick={() => demo.saveSettings(start)}>
             <Save size={15} aria-hidden="true" /> {saving ? 'Saving…' : 'Save'}
           </button>
         </>
@@ -274,12 +271,10 @@ function SettingsForm({ demo, current }: { demo: PaymentDemo; current: PaymentDe
           <button key={item.day + item.label} className="button button--secondary" type="button" disabled={saving} onClick={() => setStart(item.day)}>{item.label}</button>
         ))}
       </div>
-      <label className="field">
-        <span>Most invoices to show</span>
-        <input type="number" inputMode="numeric" min={current.limitRange.min} max={current.limitRange.max} value={limit} onChange={(event) => setLimit(event.target.value)} />
-        <small>From {current.limitRange.min} to {current.limitRange.max}. Only the newest are kept when more match, because every invoice is checked in SAP each time the screen refreshes.</small>
-      </label>
-      {demo.data?.truncated && <div className="alert alert--error">More invoices match than the limit, so the oldest are not shown. Move the date forward or raise the limit.</div>}
+      <p className="sp-note">
+        Every invoice from this date is shown. An older date means more invoices, so the screen takes longer to load.
+        {demo.data && demo.data.notPosted > 0 && ` ${demo.data.notPosted} ${demo.data.notPosted === 1 ? 'invoice is' : 'invoices are'} left off because SAP has not put ${demo.data.notPosted === 1 ? 'it' : 'them'} in the accounts yet.`}
+      </p>
       {earlierThanLive && (
         <p className="sp-note">Live Payment followups skip invoices dated before {dayLabel(LIVE_REMINDER_START)}. An earlier date here shows more than the real flow would remind.</p>
       )}
