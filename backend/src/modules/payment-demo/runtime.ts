@@ -4,12 +4,13 @@ import { updateSettingsSection } from '../../lib/settings-store.js';
 import { getSupabaseServerClient } from '../../lib/supabase.js';
 import { sendPaymentReminderTemplate } from '../invoice-delivery/msg91-client.js';
 import { SapODataClient } from '../invoice-delivery/sap-client.js';
-import { parseDemoState } from './domain.js';
+import { parseDemoSettings, parseDemoState } from './domain.js';
 import { guardedReader } from './guarded-reader.js';
 import { createDemoSap } from './sap.js';
-import { createDemoService, type DemoStore } from './service.js';
+import { createDemoService, type DemoSettingsStore, type DemoStore } from './service.js';
 
 const KEY = 'payment_demo';
+const SETTINGS_KEY = 'payment_demo_settings';
 const TICK_MS = 20_000;
 
 const host = (url: string | undefined) => {
@@ -50,6 +51,18 @@ const store: DemoStore = {
   },
 };
 
+const settings: DemoSettingsStore = {
+  async read() {
+    const { data, error } = await getSupabaseServerClient().from('system_settings').select('settings').eq('id', 1).maybeSingle();
+    if (error) throw new Error('Unable to read the test demo settings');
+    return parseDemoSettings((data?.settings as Record<string, unknown> | undefined)?.[SETTINGS_KEY]);
+  },
+  async update(change) {
+    const saved = await updateSettingsSection(SETTINGS_KEY, (previous) => change(parseDemoSettings(previous)));
+    return parseDemoSettings(saved.after);
+  },
+};
+
 const billing = guardedReader('test invoice login', () => new SapODataClient(
   env.PAYMENT_DEMO_SAP_BASE_URL, env.PAYMENT_DEMO_SAP_USERNAME, env.PAYMENT_DEMO_SAP_PASSWORD));
 const accounting = guardedReader('test accounting login', () => new SapODataClient(
@@ -60,6 +73,7 @@ export const demoService = createDemoService({
   problems: demoProblems,
   recentDays: env.PAYMENT_DEMO_RECENT_DAYS,
   maxListed: env.PAYMENT_DEMO_MAX_LISTED,
+  settings,
   alwaysListed: env.PAYMENT_DEMO_INVOICES.split(',').map((value) => value.trim()).filter((value) => /^[A-Za-z0-9]{1,20}$/.test(value)),
   recipients: [...whatsappTestRecipients],
   teamName: env.MSG91_TEMPLATE_TEAM_NAME,

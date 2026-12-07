@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEMO_INTERVAL_MS, judge, parseDemoState, type DemoAccounting, type DemoHeader, type DemoState } from './domain.js';
+import { DEMO_INTERVAL_MS, judge, parseDemoSettings, parseDemoState, type DemoAccounting, type DemoHeader, type DemoState } from './domain.js';
 import { guardedReader } from './guarded-reader.js';
 import { accountingFrom, type DemoSap } from './sap.js';
 import { createDemoService, type DemoSender, type DemoStore } from './service.js';
@@ -73,9 +73,11 @@ function world(options: { header?: DemoHeader; accounting?: DemoAccounting; prob
     return { ok: options.ok ?? true, statusCode: options.ok === false ? 400 : 200, body: {}, ambiguous: false };
   };
   const problems = options.problems ?? [];
-  const service = createDemoService({ problems: () => problems, recentDays: 14, maxListed: 30, alwaysListed: [], recipients: ['919000000001', '919000000002'], teamName: 'Team', sap: () => reader, store, send, now: () => clock });
+  let saved = parseDemoSettings(null);
+  const chosen = { read: async () => saved, update: async (change: (s: typeof saved) => typeof saved) => (saved = change(saved)) };
+  const service = createDemoService({ problems: () => problems, recentDays: 14, maxListed: 30, settings: chosen, alwaysListed: [], recipients: ['919000000001', '919000000002'], teamName: 'Team', sap: () => reader, store, send, now: () => clock });
   const pass = async (ms: number) => { clock += ms; await service.tick(); };
-  return { service, sap, sent, pass, problems, run: () => state['26ST000046']! };
+  return { service, sap, sent, pass, problems, saved: () => saved, run: () => state['26ST000046']! };
 }
 
 test('switching on sends at once, then every 15 minutes with no upper limit', async () => {
@@ -215,4 +217,39 @@ test('an invoice that is already running stays listed after it ages out', async 
   await w.service.enable('26ST000046', undefined);
   w.sap.header = header({ creationDate: '2026-09-01' });
   assert.deepEqual((await w.service.overview()).invoices.map((i) => i.invoiceNumber), ['26ST000046']);
+});
+
+test('the start date and the limit can be changed from the screen, and put back', async () => {
+  const w = world({ others: [
+    header({ billingDocument: '26ST000043', creationDate: '2026-11-04', accountingDocument: '9400000100' }),
+    header({ billingDocument: '26ST000034', creationDate: '2026-10-06', accountingDocument: '9400000101' }),
+    header({ billingDocument: '26ST000010', creationDate: '2026-05-20', accountingDocument: '9400000102' }),
+  ] });
+  const ids = async () => (await w.service.overview()).invoices.map((i) => i.invoiceNumber);
+  assert.deepEqual(await ids(), ['26ST000046']);
+  const wide = await w.service.saveSettings({ startDate: '2026-10-20', maxListed: null }, undefined);
+  assert.deepEqual(wide.invoices.map((i) => i.invoiceNumber), ['26ST000046', '26ST000043']);
+  assert.equal(wide.settings.startDate, '2026-10-20');
+  assert.equal(wide.settings.startDateChosen, true);
+  assert.deepEqual((await w.service.saveSettings({ startDate: '2026-01-01', maxListed: null }, undefined)).invoices.length, 4);
+  // A low limit cuts the list and says so.
+  const cut = await w.service.saveSettings({ startDate: '2026-01-01', maxListed: 5 }, undefined);
+  assert.equal(cut.truncated, false);
+  w.sap.others.push(...[1, 2, 3, 4].map((n) => header({ billingDocument: `26ST0001${n}`, creationDate: '2026-12-01', accountingDocument: `94000002${n}` })));
+  const over = await w.service.overview();
+  assert.equal(over.invoices.length, 5);
+  assert.equal(over.truncated, true);
+  // Back to the default.
+  const back = await w.service.saveSettings({ startDate: null, maxListed: null }, undefined);
+  assert.equal(back.settings.startDateChosen, false);
+  assert.equal(back.settings.maxListed, 30);
+});
+
+test('a bad date or limit is refused and nothing is saved', async () => {
+  const w = world();
+  await assert.rejects(w.service.saveSettings({ startDate: '2999-01-01', maxListed: null }, undefined), /future/);
+  await assert.rejects(w.service.saveSettings({ startDate: '2020-01-01', maxListed: null }, undefined), /earliest/);
+  await assert.rejects(w.service.saveSettings({ startDate: '2026-13-45', maxListed: null }, undefined), /real date/);
+  await assert.rejects(w.service.saveSettings({ startDate: null, maxListed: 500 }, undefined), /from 5 to 50/);
+  assert.deepEqual(w.saved(), { startDate: null, maxListed: null });
 });

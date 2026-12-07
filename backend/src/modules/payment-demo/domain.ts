@@ -148,3 +148,16 @@ export function withLog(run: DemoRun, entry: DemoLogEntry): DemoRun {
 export function stoppedRun(run: DemoRun, reason: 'manual' | 'paid' | 'cancelled', at: string, by: string | null, detail: string): DemoRun {
   return withLog({ ...run, enabled: false, nextAt: null, claim: null, stopped: { reason, at, by } }, { at, kind: 'stopped', detail });
 }
+
+/** What the person using the screen can choose. Empty means "use the server's default". */
+export type DemoSettings = { startDate: string | null; maxListed: number | null };
+export const DEMO_EARLIEST_START = '2025-01-01';
+export const DEMO_LIMIT_RANGE = { min: 5, max: 50 } as const;
+
+export function parseDemoSettings(stored: unknown): DemoSettings {
+  const value = typeof stored === 'object' && stored !== null ? stored as Record<string, unknown> : {};
+  const startDate = typeof value.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.startDate) ? value.startDate : null;
+  const max = Number(value.maxListed);
+  const maxListed = Number.isInteger(max) && max >= DEMO_LIMIT_RANGE.min && max <= DEMO_LIMIT_RANGE.max ? max : null;
+  return { startDate, maxListed };
+}

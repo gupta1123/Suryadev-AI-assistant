@@ -18,6 +18,17 @@ paymentDemoRouter.get('/', asyncHandler(async (_request, response) => {
   response.json({ data: await demoService.overview() });
 }));
 
+const settingsSchema = z.object({
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  maxListed: z.number().int().nullable(),
+}).strict();
+
+paymentDemoRouter.put('/settings', asyncHandler(async (request: AuthenticatedRequest, response) => {
+  const body = settingsSchema.safeParse(request.body);
+  if (!body.success) throw new HttpError(400, 'Choose a date and a number of invoices');
+  response.json({ data: await demoService.saveSettings(body.data, actorOf(request)) });
+}));
+
 paymentDemoRouter.post('/stop-all', asyncHandler(async (request: AuthenticatedRequest, response) => {
   response.json({ data: { stopped: await demoService.stop('all', actorOf(request)) } });
 }));

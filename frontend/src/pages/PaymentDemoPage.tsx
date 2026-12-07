@@ -1,11 +1,11 @@
-import { ChevronRight, RefreshCw, Send, Square } from 'lucide-react';
+import { ChevronRight, RefreshCw, Send, Settings, Square } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { AppShell } from '../components/AppShell';
 import { BackLink } from '../components/BackLink';
 import { PAYMENT_SHORT, PaymentPill } from '../components/EligibleInvoicePanel';
 import { FilterBar, FilterSelect, matchesSearch } from '../components/FilterBar';
 import { PaginationControls, usePagination } from '../components/PaginationControls';
-import { DemoNotices, SwitchOnModal, canSwitchOn, journeyLabel, lastSentAt, latenessText, usePaymentDemo } from '../components/paymentDemo';
+import { DemoNotices, SettingsPanel, SwitchOnModal, canSwitchOn, journeyLabel, lastSentAt, latenessText, usePaymentDemo } from '../components/paymentDemo';
 import { formatCurrency, formatDate, formatDateTime } from '../lib/format';
 import type { AdminUser, AppRoute, PaymentDemoInvoice } from '../types';
 
@@ -72,6 +72,9 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
           <button className="button button--secondary" type="button" disabled={demo.refreshing} onClick={demo.reload}>
             <RefreshCw size={15} className={demo.refreshing ? 'spin' : ''} aria-hidden="true" /> Refresh
           </button>
+          <button className="button button--secondary" type="button" onClick={demo.openSettings}>
+            <Settings size={15} aria-hidden="true" /> Settings
+          </button>
           {anyRunning && (
             <button className="button button--danger" type="button" disabled={demo.busy !== ''} onClick={demo.stopAll}>
               <Square size={14} aria-hidden="true" /> Stop all
@@ -94,6 +97,9 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
             </button>
           ))}
         </div>
+        {demo.data && (
+          <p className="list-summary">Showing invoices created since <strong>{formatDate(demo.data.settings.startDate)}</strong>{demo.data.truncated ? <>, newest {demo.data.settings.maxListed} only. Open <strong>Settings</strong> to see more</> : null}.</p>
+        )}
         {unpaid.length > 0 && (
           <p className="list-summary"><strong>{formatCurrency(unpaid.reduce((sum, item) => sum + (item.owed ?? 0), 0))}</strong> still to pay across {unpaid.length} {unpaid.length === 1 ? 'invoice' : 'invoices'}</p>
         )}
@@ -148,6 +154,7 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
       </section>
 
       <SwitchOnModal demo={demo} />
+      <SettingsPanel demo={demo} />
     </AppShell>
   );
 }

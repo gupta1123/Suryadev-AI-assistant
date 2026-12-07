@@ -1,10 +1,11 @@
-import { Send } from 'lucide-react';
+import { RotateCcw, Save, Send } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../lib/api';
-import { formatCurrency, formatDateTime, toMessage } from '../lib/format';
+import { formatCurrency, formatDate, formatDateTime, toMessage } from '../lib/format';
 import type { PaymentDemoInvoice, PaymentDemoOverview } from '../types';
 import { Modal } from './Modal';
 import { ReminderText } from './ReminderText';
+import { SidePanel } from './SidePanel';
 
 const REFRESH_MS = 15_000;
 
@@ -17,6 +18,7 @@ export function usePaymentDemo() {
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState('');
   const [confirming, setConfirming] = useState<PaymentDemoInvoice | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const inFlight = useRef(false);
 
@@ -61,6 +63,22 @@ export function usePaymentDemo() {
   return {
     data, loading, refreshing, error, actionError, busy, confirming, now,
     reload: () => void load(true),
+    settingsOpen,
+    openSettings: () => setSettingsOpen(true),
+    closeSettings: () => setSettingsOpen(false),
+    /** Saves the two choices (null puts one back to its default) and shows the new list straight away. */
+    async saveSettings(startDate: string | null, maxListed: number | null) {
+      setBusy('settings');
+      setActionError('');
+      try {
+        setData(await apiRequest<PaymentDemoOverview>('/payment-demo/settings', { method: 'PUT', body: JSON.stringify({ startDate, maxListed }) }));
+        setSettingsOpen(false);
+      } catch (problem) {
+        setActionError(toMessage(problem));
+      } finally {
+        setBusy('');
+      }
+    },
     askToSwitchOn: setConfirming,
     cancelSwitchOn: () => setConfirming(null),
     switchOn: (invoice: string) => void act(invoice, `/payment-demo/${invoice}/enable`),
@@ -162,5 +180,74 @@ export function SwitchOnModal({ demo }: { demo: PaymentDemo }) {
         </button>
       </div>
     </Modal>
+  );
+}
+
+/** The live Payment followups ignore invoices dated before this. */
+const LIVE_REMINDER_START = '2026-10-20';
+
+function dayLabel(day: string) {
+  return formatDate(day);
+}
+
+/** Mounted only while open, so it always starts from the saved values. */
+export function SettingsPanel({ demo }: { demo: PaymentDemo }) {
+  if (!demo.data || !demo.settingsOpen) return null;
+  return <SettingsForm demo={demo} current={demo.data.settings} />;
+}
+
+function SettingsForm({ demo, current }: { demo: PaymentDemo; current: PaymentDemoOverview['settings'] }) {
+  const [start, setStart] = useState(current.startDate);
+  const [limit, setLimit] = useState(String(current.maxListed));
+  const saving = demo.busy === 'settings';
+  const number = Number(limit);
+  const limitOk = Number.isInteger(number) && number >= current.limitRange.min && number <= current.limitRange.max;
+  const startOk = /^\d{4}-\d{2}-\d{2}$/.test(start) && start >= current.earliestStartDate && start <= current.today;
+  const earlierThanLive = startOk && start < LIVE_REMINDER_START;
+  const unchanged = start === current.startDate && number === current.maxListed;
+  const shortcuts: Array<{ label: string; day: string }> = [
+    { label: `Same as live reminders (${dayLabel(LIVE_REMINDER_START)})`, day: LIVE_REMINDER_START },
+    { label: 'Start of 2026 (1 Jan)', day: '2026-01-01' },
+    { label: `Default: last 14 days (${dayLabel(current.defaultStartDate)})`, day: current.defaultStartDate },
+  ];
+  return (
+    <SidePanel
+      title="Test demo settings"
+      subtitle="Which test invoices appear on this screen"
+      busy={saving}
+      onClose={demo.closeSettings}
+      footer={(
+        <>
+          <button className="button button--secondary" type="button" disabled={saving} onClick={() => demo.saveSettings(null, null)} title="Go back to the server's own choices">
+            <RotateCcw size={14} aria-hidden="true" /> Reset to default
+          </button>
+          <button className="button button--primary" type="button" disabled={saving || !startOk || !limitOk || unchanged} onClick={() => demo.saveSettings(start, number)}>
+            <Save size={15} aria-hidden="true" /> {saving ? 'Saving…' : 'Save'}
+          </button>
+        </>
+      )}
+    >
+      <label className="field">
+        <span>Show invoices created on or after</span>
+        <input type="date" value={start} min={current.earliestStartDate} max={current.today} onChange={(event) => setStart(event.target.value)} />
+        <small>{current.startDateChosen ? 'You chose this date.' : 'This is the default: the last 14 days.'}</small>
+      </label>
+      <div className="demo-shortcuts" role="group" aria-label="Quick dates">
+        {shortcuts.map((item) => (
+          <button key={item.day + item.label} className="button button--secondary" type="button" disabled={saving} onClick={() => setStart(item.day)}>{item.label}</button>
+        ))}
+      </div>
+      <label className="field">
+        <span>Most invoices to show</span>
+        <input type="number" inputMode="numeric" min={current.limitRange.min} max={current.limitRange.max} value={limit} onChange={(event) => setLimit(event.target.value)} />
+        <small>From {current.limitRange.min} to {current.limitRange.max}. Only the newest are kept when more match, because every invoice is checked in SAP each time the screen refreshes.</small>
+      </label>
+      {demo.data?.truncated && <div className="alert alert--error">More invoices match than the limit, so the oldest are not shown. Move the date forward or raise the limit.</div>}
+      {earlierThanLive && (
+        <p className="sp-note">Live Payment followups skip invoices dated before {dayLabel(LIVE_REMINDER_START)}. An earlier date here shows more than the real flow would remind.</p>
+      )}
+      <p className="sp-note">This only changes this test screen. Live Payment followups and invoice messages are not affected. Invoices you have already switched on stay listed whatever the date.</p>
+      {demo.actionError && <div className="alert alert--error" role="alert">{demo.actionError}</div>}
+    </SidePanel>
   );
 }

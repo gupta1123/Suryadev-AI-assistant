@@ -1633,3 +1633,5 @@ tr.row-clickable:hover td { background: #fcfbf8; }
 .demo-log time { color: #8a8278; }
 .demo-log li[data-kind="failed"] strong, .demo-log li[data-kind="unknown"] strong { color: #b91c1c; }
 @media (max-width: 560px) { .demo-log li { grid-template-columns: 1fr; gap: 1px; } }
+.demo-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: -6px; }
+.demo-shortcuts .button { height: auto; min-height: 34px; padding: 6px 12px; font-size: .7rem; text-align: left; }
