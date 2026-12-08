@@ -77,7 +77,6 @@ function ReminderTimingForm({
   const [first, setFirst] = useState(() => splitDuration(config.firstReminderDelaySeconds));
   const [repeat, setRepeat] = useState(() => splitDuration(config.repeatReminderDelaySeconds));
   const [maximum, setMaximum] = useState(String(config.maximumTestReminders));
-  const [dueDays, setDueDays] = useState(String(config.dueDays ?? 3));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -89,13 +88,11 @@ function ReminderTimingForm({
   const repeatProblem = maximumCount > 1 && (!Number.isInteger(repeatSeconds) || repeatSeconds < MIN_DELAY_SECONDS || repeatSeconds > MAX_DELAY_SECONDS)
     ? 'Choose between 10 seconds and 30 days.' : '';
   const maximumProblem = !Number.isInteger(maximumCount) || maximumCount < 1 || maximumCount > 10 ? 'Choose between 1 and 10.' : '';
-  const dueProblem = !Number.isInteger(Number(dueDays)) || Number(dueDays) < 1 || Number(dueDays) > 90 ? 'Choose a whole number from 1 to 90 days.' : '';
-  const problem = firstProblem || repeatProblem || maximumProblem || dueProblem;
+  const problem = firstProblem || repeatProblem || maximumProblem;
   const changed =
     firstSeconds !== config.firstReminderDelaySeconds
     || repeatSeconds !== config.repeatReminderDelaySeconds
-    || maximumCount !== config.maximumTestReminders
-    || Number(dueDays) !== (config.dueDays ?? 3);
+    || maximumCount !== config.maximumTestReminders;
 
   function touch<T>(setter: (value: T) => void) {
     return (value: T) => { setter(value); setError(''); onEdit(); };
@@ -110,7 +107,8 @@ function ReminderTimingForm({
       await apiRequest<ReminderSettings>('/payment-follow-up/settings', {
         method: 'PUT',
         body: JSON.stringify({
-          dueDays: Number(dueDays),
+          // No longer used (the due date comes from SAP), but the saved settings still carry it.
+          dueDays: config.dueDays ?? 3,
           firstReminderDelaySeconds: firstSeconds,
           repeatReminderDelaySeconds: repeatSeconds,
           maximumReminders: maximumCount,
@@ -128,7 +126,6 @@ function ReminderTimingForm({
     setFirst(splitDuration(config.firstReminderDelaySeconds));
     setRepeat(splitDuration(config.repeatReminderDelaySeconds));
     setMaximum(String(config.maximumTestReminders));
-    setDueDays(String(config.dueDays ?? 3));
     setError('');
   }
 
@@ -142,11 +139,7 @@ function ReminderTimingForm({
   return (
     <form onSubmit={(event) => void save(event)} className="st-stack">
       <Card title="Reminder timing">
-        <label className="field">
-          <span>Payment due after</span>
-          <input type="number" min={1} max={90} step={1} value={dueDays} onChange={(event) => touch(setDueDays)(event.target.value)} aria-invalid={Boolean(dueProblem)} />
-          <small className={dueProblem ? 'text-danger' : undefined}>{dueProblem || 'days from invoice date. Applies to journeys started after this setting is saved. Existing journeys keep their original due date. This is a calculated due date, not SAP’s due date.'}</small>
-        </label>
+        <p className="st-hint">The due date and the amount still owed come from SAP, so there is no number of days to set here.</p>
         <div className="st-timing">
           <DurationField label="First reminder" hint="after the user starts the journey" value={first} onChange={touch(setFirst)} problem={firstProblem} />
           <DurationField label="Then every" hint="after the previous reminder" value={repeat} onChange={touch(setRepeat)} problem={repeatProblem} disabled={maximumCount === 1} />
@@ -192,7 +185,7 @@ function ReminderTimingForm({
                 <small>when paid</small>
               </li>
             </ol>
-            <p className="st-summary">Invoice date + {dueDays} days → eligible. After Start journey: first reminder in {formatDuration(firstSeconds)}, then every {formatDuration(repeatSeconds)}, up to {maximumCount}. Marking paid stops reminders.</p>
+            <p className="st-summary">SAP due date reached → eligible. After Start journey: first reminder in {formatDuration(firstSeconds)}, then every {formatDuration(repeatSeconds)}, up to {maximumCount}. Marking paid stops reminders.</p>
           </>
         )}
       </Card>

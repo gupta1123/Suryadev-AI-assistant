@@ -191,6 +191,7 @@ export function PaymentFollowUpDetailPage({
   const markedInDashboard = confirmation?.source === 'marked_paid_in_dashboard';
   const clearedInSap = confirmation?.source === 'sap_cleared';
   const hold = receivable?.raw_data?.journey_hold;
+  const wait = !hold && paymentCase?.status === 'active' ? receivable?.raw_data?.reminder_wait : undefined;
   const canStop = !settled && !hold && receivable?.raw_data?.manual_payment_journey === true;
 
   const tone: PageTone = settled
@@ -199,6 +200,7 @@ export function PaymentFollowUpDetailPage({
   const pill = settled
     ? (markedInDashboard ? 'Marked as paid' : clearedInSap ? 'Paid in SAP' : 'Paid in full')
     : hold ? (hold.reason === 'partly_paid_in_sap' ? 'Partly paid in SAP · paused' : 'Reminders stopped')
+    : wait ? 'Reminders waiting'
     : daysOverdue > 0
       ? `Overdue · ${daysOverdue} ${daysOverdue === 1 ? 'day' : 'days'}`
       : tone === 'due'
@@ -212,6 +214,7 @@ export function PaymentFollowUpDetailPage({
       : 'The full amount has been received'
     : hold?.reason === 'partly_paid_in_sap' ? 'SAP shows part of this invoice as paid. Reminders are paused until your team decides.'
     : hold ? `Stopped${hold.by ? ` by ${hold.by}` : ''} on ${formatDateTime(hold.at)}. No more reminders will be sent.`
+    : wait ? `${wait.note}. Nothing is sent while this is so.`
     : dueDate ? `${daysOverdue > 0 ? 'Was due' : 'Due'} on ${formatDate(dueDate)}` : 'No due date set yet';
   const initials = (customer?.display_name ?? '?').split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]?.toUpperCase()).join('');
 
@@ -377,7 +380,7 @@ export function PaymentFollowUpDetailPage({
                   <div><dt>WhatsApp</dt><dd className="mono">{paymentCase.whatsappNumber ?? '—'}</dd></div>
                   <div><dt>Invoice</dt><dd>{invoiceNumber ?? '—'}</dd></div>
                   <div><dt>Issued</dt><dd>{formatDate(paymentCase.invoice?.billing_document_date)}</dd></div>
-                  <div><dt>Calculated due date</dt><dd>{formatDate(dueDate)}</dd><small>{receivable?.raw_data?.journey_settings ? `Invoice date + ${receivable.raw_data.journey_settings.dueDays} days · frozen at start` : 'Existing journey due date'}</small></div>
+                  <div><dt>Due date</dt><dd>{formatDate(dueDate)}</dd><small>{receivable?.raw_data?.due_date_source === 'sap_net_due_date' ? 'From SAP' : 'Existing journey due date'}</small></div>
                 </dl>
                 <details className="ds-tech pf-tech">
                   <summary>Technical details</summary>

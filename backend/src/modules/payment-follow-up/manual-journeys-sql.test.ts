@@ -108,3 +108,28 @@ it('RPC rejects bad balances/settings and cannot be called by anonymous or authe
     assert.deepEqual(permissions.rows[0],{anon:false,browser:false,backend:true});
   } finally { await db.close(); }
 });
+
+const sapMigration = await readFile(new URL('../../../../supabase/migrations/20261208110000_payment_journey_sap_due_date.sql', import.meta.url), 'utf8');
+
+it('the SAP due-date start refuses a customer that is off, then stores the SAP date and balance', async () => {
+  const db = await database();
+  try {
+    await db.exec(sapMigration);
+    const run = (dueDate: string, amount = 700) => db.query(
+      'select public.start_payment_journey_from_sap($1,$2,$3,$4,$5,$6,$7) as id',
+      [1, '918098868251', amount, dueDate, JSON.stringify(rules), ['30000123'], 'test-admin']);
+    await assert.rejects(run('2026-10-24'), /off for this customer/);
+    await db.exec(`update public.system_settings set settings='{"auto_payment_reminders":{"customers":{"510191":{"enabledAt":"x"}}}}'`);
+    await assert.rejects(run('2999-01-01'), /not due yet/);
+    await assert.rejects(run('2026-10-01'), /missing or invalid/);
+    await assert.rejects(run('2026-10-24', 5000), /valid outstanding balance/);
+    assert.equal((await db.query('select * from payment_follow_up_cases')).rows.length, 0);
+    // An advance invoice is due the same day: no waiting for a fixed number of days.
+    assert.equal((await run('2026-10-24')).rows.length, 1);
+    const balance = (await db.query<any>("select outstanding_amount, to_char(due_date,'YYYY-MM-DD') as due, raw_data from invoice_receivables")).rows[0];
+    assert.equal(Number(balance.outstanding_amount), 700);
+    assert.equal(balance.due, '2026-10-24');
+    assert.equal(balance.raw_data.due_date_source, 'sap_net_due_date');
+    await assert.rejects(run('2026-10-24'), /already exists/);
+  } finally { await db.close(); }
+});

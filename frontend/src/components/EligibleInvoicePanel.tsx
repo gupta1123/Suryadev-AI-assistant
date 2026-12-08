@@ -46,15 +46,18 @@ export function EligibleInvoicePanel({ invoice, canStart, onClose, onStart }: {
     return () => { current = false; };
   }, [invoice.invoiceNumber]);
 
-  const pastDue = details ? (details.daysPastDue > 0 ? `${details.daysPastDue} ${details.daysPastDue === 1 ? 'day' : 'days'} past` : details.daysPastDue === 0 ? 'Due today' : `Due in ${-details.daysPastDue} days`) : '';
+  const days = details?.daysPastDue;
+  const pastDue = days === null || days === undefined ? '—' : days > 0 ? `${days} ${days === 1 ? 'day' : 'days'} past` : days === 0 ? 'Due today' : `Due in ${-days} days`;
 
   return <SidePanel
     title={invoice.invoiceNumber}
     subtitle={`${invoice.customerName} · ${formatCurrency(invoice.amount, invoice.currency)}`}
     onClose={onClose}
     footer={<><button className="button button--secondary" type="button" onClick={onClose}>Close</button>
-      <button className="button button--primary" type="button" disabled={!canStart} onClick={onStart}>Start journey</button></>}
+      <button className="button button--primary" type="button" disabled={!canStart || !invoice.remindersOn || Boolean(invoice.hold)} onClick={onStart}>Start journey</button></>}
   >
+    {!invoice.remindersOn && <p className="sp-note">Payment reminders are off for this customer. Turn them on from Customers to start.</p>}
+    {invoice.hold && <div className="alert alert--error" role="alert">On hold: {invoice.hold}.</div>}
     {error && <div className="alert alert--error" role="alert">Details could not be loaded: {error}</div>}
     {!details && !error && <div className="table-skeleton"><span /><span /><span /></div>}
     {details && <>
@@ -62,9 +65,10 @@ export function EligibleInvoicePanel({ invoice, canStart, onClose, onStart }: {
         <h3>Payment</h3>
         <p className={`ep-pill ep-pill--${PAYMENT_TONE[details.payment.state]}`}>{details.payment.label}</p>
         {details.payment.state === 'paid' && <p className="sp-note">SAP shows this invoice as fully paid. Starting reminders would be wrong unless SAP is behind.</p>}
-        {details.payment.state === 'partly_paid' && <p className="sp-note">SAP shows part of this invoice as paid but not how much. The reminder quotes the amount you enter when you start.</p>}
+        {details.payment.state === 'partly_paid' && <p className="sp-note">SAP shows part of this invoice as paid. The reminder quotes only the balance.</p>}
         <dl className="sp-facts">
-          <div><dt>Due date</dt><dd>{formatDate(details.dueDate)}<small>Invoice date + {details.dueDays} days</small></dd></div>
+          <div><dt>Still owed</dt><dd>{details.owed === null ? '—' : formatCurrency(details.owed, details.currency)}</dd></div>
+          <div><dt>Due date</dt><dd>{details.dueDate ? formatDate(details.dueDate) : '—'}<small>From SAP</small></dd></div>
           <div><dt>Days past due date</dt><dd>{pastDue}</dd></div>
           {details.payment.paymentTerms && <div><dt>Payment terms in SAP</dt><dd className="mono">{details.payment.paymentTerms}</dd></div>}
         </dl>
@@ -101,8 +105,8 @@ export function EligibleInvoicePanel({ invoice, canStart, onClose, onStart }: {
       <section className="ep-section">
         <h3>If you start the journey</h3>
         <p className="ep-label">The customer receives</p>
-        <div className="ep-message"><ReminderText customerName={details.customerName} amount={details.amount} invoiceNumber={details.invoiceNumber} invoiceDate={details.invoiceDate} /></div>
-        <p className="ep-hint">The amount is the full invoice. You can lower it when you start.</p>
+        <div className="ep-message"><ReminderText customerName={details.customerName} amount={details.owed ?? details.amount} invoiceNumber={details.invoiceNumber} invoiceDate={details.invoiceDate} /></div>
+        <p className="ep-hint">The amount is the balance SAP shows as still owed.</p>
         <p className="ep-label">When the reminders go out, if you start now</p>
         <ul className="sp-list">
           {Array.from({ length: details.reminders.maximum }, (_, index) => {

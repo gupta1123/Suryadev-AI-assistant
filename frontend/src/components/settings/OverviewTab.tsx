@@ -172,7 +172,7 @@ export function OverviewTab({
             name="Payment reminders"
             detail={paymentConfig
               ? paymentConfig.manualJourneys
-                ? `Invoice date + ${paymentConfig.dueDays} days → eligible. After Start journey: first reminder in ${formatDuration(paymentConfig.firstReminderDelaySeconds)}, then every ${formatDuration(paymentConfig.repeatReminderDelaySeconds)}, up to ${paymentConfig.maximumTestReminders}.`
+                ? `SAP due date reached → eligible. After Start journey: first reminder in ${formatDuration(paymentConfig.firstReminderDelaySeconds)}, then every ${formatDuration(paymentConfig.repeatReminderDelaySeconds)}, up to ${paymentConfig.maximumTestReminders}.`
                 : reminderSummary(paymentConfig.firstReminderDelaySeconds, paymentConfig.repeatReminderDelaySeconds, paymentConfig.maximumTestReminders)
               : 'Sent after an invoice goes out.'}
             state={paymentState(paymentConfig)}

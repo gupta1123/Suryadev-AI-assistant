@@ -181,6 +181,8 @@ export function createDemoSap(billing: () => Reader, accounting: () => Reader): 
             lines(chunk.map((header) => `InvoiceReference eq ${quote(header.accountingDocument)}`).join(' or ')),
             lines(`(${customers.map((customer) => `Customer eq ${quote(customer)}`).join(' or ')}) and DebitCreditCode eq 'H' and ClearingAccountingDocument eq ''`),
           ]);
+          // SAP returns at most 5000 lines. A cut-off list would hide money already received.
+          if (credits.length >= 5000) throw new Error('too many unmatched payments to read completely');
           for (const header of chunk) {
             answers.set(header.billingDocument, accountingFrom(
               header,

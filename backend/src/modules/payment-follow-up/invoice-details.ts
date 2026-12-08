@@ -1,13 +1,14 @@
 import { env } from '../../config/env.js';
 import { HttpError } from '../../lib/http.js';
 import { getSupabaseServerClient } from '../../lib/supabase.js';
-import { SapODataClient, escapeODataString } from '../invoice-delivery/sap-client.js';
 import { combineSapDateAndTime } from '../invoice-delivery/sap-source.js';
 import { documentDateBlocker } from '../messaging/document-date-policy.js';
 import { resolveManagerCopyRecipients } from '../messaging/guard.js';
 import { getCustomerSetting } from '../messaging/repository.js';
 import { materialEnabled, readMaterialState } from '../messaging/tmt-materials.js';
-import { paymentDueDate, todayInIndia } from './policy.js';
+import { todayInIndia } from './policy.js';
+import { getAutoSettings } from './auto-settings.js';
+import { balancesFor, readSapHeaders } from './sap-balance.js';
 import { getReminderSettings } from './settings.js';
 import { cachedEligibleRow, wasDeliveredToCustomer } from './manual-journeys.js';
 import { sapFactsFromHeader, type PaymentState, type SapInvoiceFacts } from './payment-status.js';
@@ -69,30 +70,40 @@ async function readInvoice(number: string): Promise<Row> {
   return found.data as unknown as Row;
 }
 
-async function readSapHeaderFacts(number: string): Promise<SapInvoiceFacts | null> {
-  const header = await new SapODataClient().collection('API_BILLING_DOCUMENT_SRV', 'A_BillingDocument', { filter: `BillingDocument eq '${escapeODataString(number)}'`, top: 1 })
-    .then((rows) => rows[0] as Row | undefined).catch(() => null);
-  return header ? sapFactsFromHeader(header, combineSapDateAndTime(header.CreationDate, header.CreationTime)) : null;
+type SapView = { facts: SapInvoiceFacts; dueDate: string | null; owed: number | null; hold: string | null };
+
+async function readSapView(number: string): Promise<SapView | null> {
+  try {
+    const header = (await readSapHeaders([number])).get(number);
+    if (!header) return null;
+    const balance = (await balancesFor([header])).get(number)!;
+    return {
+      facts: sapFactsFromHeader(header, combineSapDateAndTime(header.CreationDate, header.CreationTime)),
+      dueDate: balance.dueDate, owed: balance.owed, hold: balance.verdict.action === 'wait' ? balance.verdict.note : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function getEligibleInvoiceDetails(number: string) {
   // The eligible list already read this invoice's SAP header, so reuse it. Only an invoice that is
   // not in a recent list pays for a SAP call, and then it runs alongside the database reads.
   const listed = cachedEligibleRow(number);
-  const [invoice, sapFacts, setting, rules, materials] = await (async () => {
-    if (listed) {
-      return Promise.all([readInvoice(number), Promise.resolve<SapInvoiceFacts | null>(listed.sap), getCustomerSetting(listed.customerNumber), getReminderSettings(), readMaterialState()]);
-    }
+  const [invoice, view, setting, rules, materials, switches] = await (async () => {
+    const known: SapView | null = listed ? { facts: listed.sap, dueDate: listed.dueDate, owed: listed.amount, hold: listed.hold } : null;
     const invoiceRow = await readInvoice(number);
-    const number_ = text(many(invoiceRow.customers)[0]?.sap_customer_number);
-    return Promise.all([Promise.resolve(invoiceRow), readSapHeaderFacts(number), getCustomerSetting(number_), getReminderSettings(), readMaterialState()]);
+    const customer = listed?.customerNumber ?? text(many(invoiceRow.customers)[0]?.sap_customer_number);
+    return Promise.all([Promise.resolve(invoiceRow), known ? Promise.resolve(known) : readSapView(number), getCustomerSetting(customer), getReminderSettings(), readMaterialState(), getAutoSettings()]);
   })();
+  const sapFacts = view?.facts ?? null;
   const owner = many(invoice.customers)[0] ?? {};
   const customerNumber = text(owner.sap_customer_number);
 
   const invoiceDate = text(invoice.billing_document_date).slice(0, 10);
-  const dueDate = paymentDueDate(invoiceDate, rules.dueDays);
+  const dueDate = view?.dueDate ?? null;
   const today = todayInIndia();
+  const remindersOn = Boolean(switches.customers[customerNumber]);
 
   const items = groupInvoiceLines(many(invoice.invoice_items))
     .map((line) => ({ ...line, enabled: materialEnabled(materials, line.productId) }));
@@ -120,24 +131,26 @@ export async function getEligibleInvoiceDetails(number: string) {
   const check = (key: string, label: string, state: CheckState, detail: string) => ({ key, label, state, detail });
   const checks = [
     check('customer', 'Customer is enabled', enabled ? 'pass' : 'fail', enabled ? `Enabled for messages to a number ending ${last4(setting!.approvedPhone) ?? '----'}` : 'Not enabled in Settings'),
+    check('reminders', 'Payment reminders are on for this customer', remindersOn ? 'pass' : 'fail', remindersOn ? 'Turned on for this customer' : 'Off. Turn them on from Customers.'),
     check('created', 'Invoice was created after the customer was enabled', dateRefusal ? 'fail' : 'pass', dateRefusal ?? 'Created after the customer was enabled and on or after 20 Oct 2026'),
     check('delivered', 'Invoice was delivered to the customer on WhatsApp', delivered ? 'pass' : 'fail', delivered ? 'Sent and accepted by WhatsApp' : 'Not delivered by this app'),
     check('products', 'Every product on the invoice is On', items.length === 0 ? 'unknown' : offProducts.length ? 'fail' : 'pass',
       items.length === 0 ? 'No product lines are stored for this invoice' : offProducts.length ? `Off or not approved: ${offProducts.join(', ')}` : `${items.length} product ${items.length === 1 ? 'line' : 'lines'}, all On`),
     check('type', 'Standard invoice, in INR, not cancelled', !sapFacts ? 'unknown' : sapFacts.documentType === 'F2' && sapFacts.currency === 'INR' && payment.state !== 'cancelled' ? 'pass' : 'fail',
       !sapFacts ? 'SAP could not be reached just now' : `Type ${sapFacts.documentType ?? '?'}, ${sapFacts.currency ?? '?'}${payment.state === 'cancelled' ? ', cancelled' : ''}`),
-    check('due', 'Due date has arrived', dueDate <= today ? 'pass' : 'fail', `Invoice date + ${rules.dueDays} days = ${dueDate}`),
+    check('due', 'Due date has arrived', !dueDate ? 'unknown' : dueDate <= today ? 'pass' : 'fail', dueDate ? `SAP due date ${dueDate}` : 'SAP gave no due date'),
+    check('matched', 'No unmatched money covers it', !view ? 'unknown' : view.hold ? 'fail' : 'pass', !view ? 'SAP could not be reached just now' : view.hold ?? 'Nothing stops a reminder in SAP\'s accounts'),
     check('payment', 'SAP does not show it as paid', payment.state === 'paid' ? 'fail' : payment.state === 'partly_paid' ? 'warn' : payment.state === 'not_paid' ? 'pass' : 'unknown',
       payment.state === 'paid' ? 'SAP shows this invoice as fully paid. A reminder would be wrong.'
-        : payment.state === 'partly_paid' ? 'Partly paid in SAP. The reminder would still quote the amount you enter.'
+        : payment.state === 'partly_paid' ? 'Partly paid in SAP. The reminder quotes only the balance.'
         : payment.state === 'not_paid' ? 'SAP shows it as not paid' : payment.label),
   ];
 
   return {
     invoiceNumber: number, customerName: text(owner.display_name) || customerNumber, customerNumber,
     invoiceDate, createdAt: sapFacts?.createdAt ?? (text(invoice.creation_datetime) || null),
-    amount: Number(invoice.total_gross_amount), currency: text(invoice.transaction_currency) || 'INR',
-    dueDate, dueDays: rules.dueDays, daysPastDue: daysPastDue(dueDate, today),
+    amount: Number(invoice.total_gross_amount), owed: view?.owed ?? null, currency: text(invoice.transaction_currency) || 'INR',
+    dueDate, daysPastDue: dueDate ? daysPastDue(dueDate, today) : null, hold: view?.hold ?? null, remindersOn,
     payment, delivery, items,
     reminders: {
       firstDelaySeconds: rules.firstReminderDelaySeconds, repeatDelaySeconds: rules.repeatReminderDelaySeconds,

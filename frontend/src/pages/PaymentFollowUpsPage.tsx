@@ -129,7 +129,9 @@ export function PaymentFollowUpsPage({
   const pagination = usePagination(filtered, 'payment-cases', `${search}|${reminder}|${paymentStatus}|${bucket}`);
   const eligiblePagination = usePagination(eligibleFiltered, 'payment-eligible', `${search}|${eligiblePayment}`);
   const canStart = !eligibleError && !refreshing && Boolean(paymentConfig?.manualJourneys && paymentConfig.sendEnabled);
-  const chosenInvoices = eligible.filter((item) => pickedInvoices.has(item.invoiceNumber));
+  const startable = (item: EligiblePaymentInvoice) => item.remindersOn && !item.hold;
+  const startableShown = eligibleFiltered.filter(startable);
+  const chosenInvoices = eligible.filter((item) => pickedInvoices.has(item.invoiceNumber) && startable(item));
   const sendable = (item: PaymentFollowUpCase) => !isSettled(item) && item.status === 'active' && Boolean(item.next_action_at) && Date.parse(String(item.next_action_at)) > Date.now();
   const chosenCases = cases.filter((item) => pickedCases.has(item.id) && sendable(item));
   const sendableIds = filtered.filter(sendable).map((item) => item.id);
@@ -204,17 +206,19 @@ export function PaymentFollowUpsPage({
           {eligibleError && <div className="alert alert--error" role="alert">Eligible invoices could not be refreshed: {eligibleError}. Starting a journey is disabled until refresh succeeds.</div>}
           {loading ? <div className="table-skeleton"><span /><span /></div> : <div className="table-scroll"><table>
             <thead><tr>
-              <th className="select-cell"><input type="checkbox" aria-label="Select all eligible invoices" disabled={!canStart || eligibleFiltered.length === 0}
-                checked={eligibleFiltered.length > 0 && eligibleFiltered.every((item) => pickedInvoices.has(item.invoiceNumber))}
-                onChange={(event) => setPickedInvoices(event.target.checked ? new Set(eligibleFiltered.map((item) => item.invoiceNumber)) : new Set())} /></th>
-              <th>Customer</th><th>Invoice</th><th>Invoice amount</th><th>Payment in SAP</th><th>Calculated due date</th><th>Action</th></tr></thead>
+              <th className="select-cell"><input type="checkbox" aria-label="Select all invoices that can start" disabled={!canStart || startableShown.length === 0}
+                checked={startableShown.length > 0 && startableShown.every((item) => pickedInvoices.has(item.invoiceNumber))}
+                onChange={(event) => setPickedInvoices(event.target.checked ? new Set(startableShown.map((item) => item.invoiceNumber)) : new Set())} /></th>
+              <th>Customer</th><th>Invoice</th><th>Still owed</th><th>Payment in SAP</th><th>Due date</th><th>Action</th></tr></thead>
             <tbody>{eligiblePagination.pageRows.map((item) => <tr key={item.invoiceNumber} className="row-clickable" onClick={() => setViewing(item)}>
-              <td className="select-cell" onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`Select invoice ${item.invoiceNumber}`} disabled={!canStart}
-                checked={pickedInvoices.has(item.invoiceNumber)} onChange={() => setPickedInvoices((current) => toggle(current, item.invoiceNumber))} /></td>
+              <td className="select-cell" onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`Select invoice ${item.invoiceNumber}`} disabled={!canStart || !startable(item)}
+                checked={startable(item) && pickedInvoices.has(item.invoiceNumber)} onChange={() => setPickedInvoices((current) => toggle(current, item.invoiceNumber))} /></td>
               <td><strong>{item.customerName}</strong><small>{item.customerNumber}</small></td>
               <td><button className="row-link" type="button" aria-label={`Show details for invoice ${item.invoiceNumber}`} onClick={(event) => { event.stopPropagation(); setViewing(item); }}>{item.invoiceNumber}</button><small>{formatDate(item.invoiceDate)}</small></td>
-              <td>{formatCurrency(item.amount,item.currency)}</td><td><PaymentPill state={item.payment} /></td><td>{formatDate(item.dueDate)}<small>Invoice date + {item.dueDays} days</small></td>
-              <td onClick={(event) => event.stopPropagation()}><button className="button button--secondary" type="button" disabled={!canStart} onClick={() => setStarting([item])}>Start journey</button></td>
+              <td>{formatCurrency(item.amount,item.currency)}{item.amount < item.invoiceAmount && <small>of {formatCurrency(item.invoiceAmount,item.currency)}</small>}</td><td><PaymentPill state={item.payment} /></td><td>{formatDate(item.dueDate)}</td>
+              <td onClick={(event) => event.stopPropagation()}>{!item.remindersOn ? <><strong>Reminders off</strong><small>Turn on from Customers</small></>
+                : item.hold ? <><strong>On hold</strong><small>{item.hold}</small></>
+                : <button className="button button--secondary" type="button" disabled={!canStart} onClick={() => setStarting([item])}>Start journey</button>}</td>
             </tr>)}</tbody>
           </table>{eligibleFiltered.length === 0 && <div className="empty-table"><strong>No eligible invoices</strong><p>Invoices appear here when due, once delivered to the customer, provided their customer and all materials are enabled and no journey already exists.</p></div>}</div>}
           <PaginationControls page={eligiblePagination.page} pageCount={eligiblePagination.pageCount} pageSize={eligiblePagination.pageSize} total={eligiblePagination.total} noun="invoices" disabled={refreshing} onPageChange={eligiblePagination.setPage} onPageSizeChange={eligiblePagination.setPageSize} />
@@ -316,19 +320,16 @@ function StartJourneyPanel({ invoices, config, onClose, onFinished }: {
 }) {
   const single = invoices.length === 1;
   const first = invoices[0]!;
-  const [amount, setAmount] = useState(String(first.amount));
   const [busy, setBusy] = useState(false);
   const [finished, setFinished] = useState(false);
   const [runs, setRuns] = useState<Record<string, RunState>>({});
   const [error, setError] = useState('');
   const total = invoices.reduce((sum, item) => sum + item.amount, 0);
-  const amountValue = Math.round(Number(amount) * 100) / 100;
-  const amountOk = !single || (amountValue > 0 && amountValue <= first.amount);
   const started = Object.values(runs).filter((run) => run.status === 'started').length;
   const failed = Object.values(runs).filter((run) => run.status === 'failed').length;
 
   async function run() {
-    if (!amountOk || busy) return;
+    if (busy) return;
     setBusy(true); setError('');
     let firstCase: number | undefined;
     for (const invoice of invoices) {
@@ -336,7 +337,7 @@ function StartJourneyPanel({ invoices, config, onClose, onFinished }: {
       try {
         const result = await apiRequest<{ caseId: number }>(`/payment-follow-up/journeys/${encodeURIComponent(invoice.invoiceNumber)}/start`, {
           method: 'POST',
-          body: JSON.stringify({ confirmedUnpaid: true, outstandingAmount: single ? amountValue : invoice.amount, expectedDueDays: invoice.dueDays }),
+          body: JSON.stringify({ confirmedUnpaid: true, outstandingAmount: invoice.amount }),
         });
         firstCase ??= result.caseId;
         setRuns((current) => ({ ...current, [invoice.invoiceNumber]: { status: 'started' } }));
@@ -359,7 +360,7 @@ function StartJourneyPanel({ invoices, config, onClose, onFinished }: {
     footer={finished
       ? <button className="button button--primary" type="button" onClick={() => void onFinished()}>Done</button>
       : <><button className="button button--secondary" type="button" disabled={busy} onClick={onClose}>Cancel</button>
-        <button className="button button--primary" type="button" disabled={!amountOk || busy} onClick={() => void run()}>
+        <button className="button button--primary" type="button" disabled={busy} onClick={() => void run()}>
           {busy ? 'Starting…' : single ? 'Start reminders' : `Start ${invoices.length} journeys`}</button></>}
   >
     {single ? <>
@@ -367,16 +368,11 @@ function StartJourneyPanel({ invoices, config, onClose, onFinished }: {
         <div><dt>Customer</dt><dd>{first.customerName}<small>{first.customerNumber}</small></dd></div>
         <div><dt>Sends to</dt><dd className="mono">{formatPhone(first.recipient)}</dd></div>
         <div><dt>Invoice</dt><dd>{first.invoiceNumber}<small>{formatDate(first.invoiceDate)}</small></dd></div>
-        <div><dt>Calculated due date</dt><dd>{formatDate(first.dueDate)}<small>Invoice date + {first.dueDays} days</small></dd></div>
+        <div><dt>Due date</dt><dd>{formatDate(first.dueDate)}<small>From SAP</small></dd></div>
       </dl>
-      <label className="field">
-        <span>Amount to remind about ({first.currency})</span>
-        <input type="number" min="0.01" max={first.amount} step="0.01" inputMode="decimal" value={amount} disabled={busy}
-          aria-invalid={!amountOk} onChange={(event) => setAmount(event.target.value)} />
-        <small className={amountOk ? undefined : 'text-danger'}>{amountOk ? `Full invoice amount. Lower it if part has been paid.` : `Enter an amount up to ${formatCurrency(first.amount, first.currency)}.`}</small>
-      </label>
+      <div className="sp-total"><span>Amount to remind about{first.amount < first.invoiceAmount ? `, of ${formatCurrency(first.invoiceAmount, first.currency)}` : ''}</span><strong>{formatCurrency(first.amount, first.currency)}</strong></div>
     </> : <>
-      <div className="sp-total"><span>{invoices.length} invoices, full amounts</span><strong>{formatCurrency(total, first.currency)}</strong></div>
+      <div className="sp-total"><span>{invoices.length} invoices, balances still owed</span><strong>{formatCurrency(total, first.currency)}</strong></div>
       <ul className="sp-list">
         {invoices.map((invoice) => {
           const state = runs[invoice.invoiceNumber];
@@ -449,6 +445,8 @@ export function journeyState(paymentCase: PaymentFollowUpCase): { label: string;
   const hold = paymentCase.receivable?.raw_data?.journey_hold;
   if (hold?.reason === 'partly_paid_in_sap') return { label: 'Partly paid in SAP', tone: 'paused', detail: `${sent} · needs your team` };
   if (hold?.reason === 'stopped_by_user') return { label: 'Stopped', tone: 'paused', detail: `${sent}${hold.by ? ` · by ${hold.by}` : ''}` };
+  const wait = paymentCase.receivable?.raw_data?.reminder_wait;
+  if (wait && paymentCase.status === 'active') return { label: 'Waiting', tone: 'paused', detail: `${sent} · ${wait.note}` };
   if (paymentCase.status === 'paused' && limit > 0 && count >= limit) return { label: 'Completed', tone: 'done', detail: `${sent} · awaiting payment` };
   if (paymentCase.status === 'paused') return { label: 'Paused', tone: 'paused', detail: sent };
   return { label: 'In progress', tone: 'live', detail: sent };

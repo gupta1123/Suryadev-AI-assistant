@@ -57,7 +57,7 @@ export function headerStop(header: DemoHeader): Extract<DemoVerdict, { action: '
  * switched on; only money that arrives after that holds a reminder back.
  */
 export function judge(header: DemoHeader | null, accounting: DemoAccounting, unlinkedBaseline?: number): DemoVerdict {
-  if (!header) return { action: 'wait', payment: 'unknown', note: 'Invoice not found in test SAP' };
+  if (!header) return { action: 'wait', payment: 'unknown', note: 'Invoice not found in SAP' };
   const stop = headerStop(header);
   if (stop) return stop;
   if (header.clearing !== 'A' && header.clearing !== 'B') {

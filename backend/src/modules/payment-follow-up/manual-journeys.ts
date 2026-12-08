@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { env, sapTmtMaterialIds, isMsg91Configured, isPaymentFollowUpSchedulerConfigured } from '../../config/env.js';
 import { getSupabaseServerClient } from '../../lib/supabase.js';
 import { HttpError } from '../../lib/http.js';
-import { SapODataClient, escapeODataString } from '../invoice-delivery/sap-client.js';
 import { SapInvoiceSource, SapPdfUnavailableError, combineSapDateAndTime, sapDateOnly } from '../invoice-delivery/sap-source.js';
 import { persistInvoiceRecord } from '../invoice-delivery/repository.js';
 import { listCustomerSettings } from '../messaging/repository.js';
@@ -10,13 +9,14 @@ import { documentDateBlocker } from '../messaging/document-date-policy.js';
 import { materialItemsBlocker, readMaterialState, tmtMaterialBlocker } from '../messaging/tmt-materials.js';
 import { assertDocumentSendAllowed } from '../messaging/guard.js';
 import { getReminderSettings } from './settings.js';
-import { paymentDueDate, todayInIndia } from './policy.js';
+import { todayInIndia } from './policy.js';
+import { assertRemindersOn, getAutoSettings } from './auto-settings.js';
+import { balancesFor, readInvoiceBalance, readSapHeaders, readSapItems } from './sap-balance.js';
 import { isPaymentReminderTemplateApproved } from '../invoice-delivery/msg91-client.js';
 import { clearingLetter, paymentStateFromSap, sapFactsFromHeader } from './payment-status.js';
 
 export const startJourneySchema = z.object({
   confirmedUnpaid: z.literal(true), outstandingAmount: z.number().finite().positive().multipleOf(0.01),
-  expectedDueDays: z.number().int().min(1).max(90),
 }).strict();
 
 const DELIVERY_JOB_TYPES = ['invoice_delivery', 'manual_resend'];
@@ -34,8 +34,8 @@ export function wasDeliveredToCustomer(jobs: unknown): boolean {
 
 async function discoverEligiblePaymentInvoices() {
   const client = getSupabaseServerClient();
-  const [settings, rules, materialState, customers] = await Promise.all([
-    listCustomerSettings(), getReminderSettings(true), readMaterialState(),
+  const [settings, reminderSwitches, materialState, customers] = await Promise.all([
+    listCustomerSettings(), getAutoSettings(), readMaterialState(),
     client.from('customers').select('sap_customer_number,display_name').limit(10000),
   ]);
   if (customers.error || customers.data?.length === 10000) throw new Error('Unable to read customer names');
@@ -63,34 +63,38 @@ async function discoverEligiblePaymentInvoices() {
     }
     if ((page.data?.length ?? 0)<500) break;
   }
-  const sap = new SapODataClient();
-  const eligible = [];
+  // Due date and balance come from SAP's accounts, not from counting days after the invoice date.
+  const headers = await readSapHeaders(candidates.map((item) => item.prior.sap_billing_document),
+    "BillingDocumentType eq 'F2' and BillingDocumentDate ge datetime'2026-10-20T00:00:00'");
+  const balances = await balancesFor([...headers.values()]);
+  if ([...balances.values()].some((balance) => !balance.readable)) throw new Error('SAP accounting could not be read, so the eligible list cannot be built');
   const today = todayInIndia();
-  for (let start = 0; start < candidates.length; start += 12) {
-    const results = await Promise.all(candidates.slice(start, start + 12).map(async ({ prior, customerNumber }) => {
-      const customer = enabled.get(customerNumber)!;
-      const number = prior.sap_billing_document;
-      const [header] = await sap.collection('API_BILLING_DOCUMENT_SRV', 'A_BillingDocument', {
-        filter: `BillingDocument eq '${escapeODataString(number)}' and BillingDocumentType eq 'F2' and BillingDocumentDate ge datetime'2026-10-20T00:00:00'`, top: 1,
-      });
-      if (!header) return null;
-      const date = sapDateOnly(header.BillingDocumentDate);
-      const created = combineSapDateAndTime(header.CreationDate, header.CreationTime);
-      if (documentDateBlocker({ documentDate: date, documentCreatedAt: created }, customer.enabledAt)) return null;
-      const due = paymentDueDate(date, rules.dueDays);
-      if (due > today || header.BillingDocumentIsCancelled === true || header.BillingDocumentIsCancelled === 'true' || header.CancelledBillingDocument || header.TransactionCurrency !== 'INR') return null;
-      const items = await sap.collection('API_BILLING_DOCUMENT_SRV', 'A_BillingDocumentItem', { filter: `BillingDocument eq '${escapeODataString(number)}'`, top: 1000 });
-      if (items.length >= 1000) throw new Error('Unable to inspect all material lines');
-      if (materialItemsBlocker(items.map(row => ({ itemNumber: String(row.BillingDocumentItem), productId: String(row.Material ?? ''), rawData: row })), materialState)) return null;
-      const sapFacts = sapFactsFromHeader(header, created);
-      const name = Array.isArray(prior.customers) ? prior.customers[0]?.display_name : (prior.customers as { display_name?: string } | undefined)?.display_name;
-      return { invoiceNumber: number, customerNumber, customerName: name ?? names.get(customerNumber) ?? customerNumber,
-        invoiceDate: date, dueDate: due, dueDays: rules.dueDays, amount: Number(header.TotalGrossAmount), currency: String(header.TransactionCurrency),
-        payment: sapFacts.state, paymentTerms: sapFacts.paymentTerms, createdAt: sapFacts.createdAt,
-        sap: sapFacts, recipient: customer.approvedPhone };
-    }));
-    for (const row of results) if (row) eligible.push(row);
-  }
+  const due = candidates.flatMap(({ prior, customerNumber }) => {
+    const customer = enabled.get(customerNumber)!;
+    const number = prior.sap_billing_document;
+    const header = headers.get(number), balance = balances.get(number);
+    if (!header || !balance || balance.verdict.action === 'stop' || !balance.dueDate || balance.dueDate > today) return [];
+    if (String(header.SoldToParty) !== customerNumber || header.TransactionCurrency !== 'INR') return [];
+    const date = sapDateOnly(header.BillingDocumentDate);
+    const created = combineSapDateAndTime(header.CreationDate, header.CreationTime);
+    if (documentDateBlocker({ documentDate: date, documentCreatedAt: created }, customer.enabledAt)) return [];
+    return [{ prior, customerNumber, customer, number, header, balance, date, created }];
+  });
+  const items = await readSapItems(due.map((item) => item.number));
+  const eligible = due.flatMap(({ prior, customerNumber, customer, number, header, balance, date, created }) => {
+    const lines = items.get(number) ?? [];
+    if (materialItemsBlocker(lines.map(row => ({ itemNumber: String(row.BillingDocumentItem), productId: String(row.Material ?? ''), rawData: row })), materialState)) return [];
+    const sapFacts = sapFactsFromHeader(header, created);
+    const name = Array.isArray(prior.customers) ? prior.customers[0]?.display_name : (prior.customers as { display_name?: string } | undefined)?.display_name;
+    const gross = Number(header.TotalGrossAmount);
+    return [{ invoiceNumber: number, customerNumber, customerName: name ?? names.get(customerNumber) ?? customerNumber,
+      invoiceDate: date, dueDate: balance.dueDate!, amount: balance.owed ?? gross, invoiceAmount: gross, currency: String(header.TransactionCurrency),
+      payment: balance.verdict.payment, paymentTerms: sapFacts.paymentTerms, createdAt: sapFacts.createdAt,
+      sap: sapFacts, recipient: customer.approvedPhone,
+      /** Why no reminder should go now, or null. */
+      hold: balance.verdict.action === 'wait' ? balance.verdict.note : null,
+      remindersOn: Boolean(reminderSwitches.customers[customerNumber]) }];
+  });
   return [...new Map(eligible.map(row=>[row.invoiceNumber,row])).values()].sort((a,b) => a.dueDate.localeCompare(b.dueDate) || a.invoiceNumber.localeCompare(b.invoiceNumber));
 }
 
@@ -140,17 +144,21 @@ export async function startManualPaymentJourney(number: string, input: z.infer<t
   if (delivery.error) throw new Error('Unable to check whether this invoice was delivered');
   if (!delivery.data || !wasDeliveredToCustomer(delivery.data.communication_jobs)) throw new HttpError(409, `Invoice ${number} has not been delivered to the customer, so payment reminders can't be started for it.`);
   const rules = await getReminderSettings(true);
-  if (rules.dueDays !== input.expectedDueDays) throw new HttpError(409, 'Due-day settings changed. Refresh the eligible list.');
   const candidate = await new SapInvoiceSource().get(number).catch((error: unknown) => {
     if (error instanceof SapPdfUnavailableError) throw new HttpError(409, `SAP could not generate the PDF for invoice ${number}, so reminders can't be started for it yet. Ask your SAP team to check this invoice's output. (${error.reason})`);
     if (error instanceof Error && /^SAP /.test(error.message)) throw new HttpError(409, `SAP did not return invoice ${number}: ${error.message}`);
     throw error;
   });
-  if (candidate.billingDocumentType !== 'F2' || candidate.isCancelled || candidate.currency !== 'INR' || paymentDueDate(candidate.billingDocumentDate, rules.dueDays) > todayInIndia()) throw new HttpError(409, 'Invoice is cancelled, not due, or not an eligible INR invoice');
+  if (candidate.billingDocumentType !== 'F2' || candidate.isCancelled || candidate.currency !== 'INR') throw new HttpError(409, 'Invoice is cancelled or not an eligible INR invoice');
+  await assertRemindersOn(candidate.customer.customerNumber);
   const sapHeader = (candidate.rawData.billingDocument ?? {}) as Record<string, unknown>;
   const sapPayment = paymentStateFromSap(sapHeader);
   if (sapPayment.state === 'paid') throw new HttpError(409, `SAP shows invoice ${number} as fully paid, so reminders can't be started for it.`);
-  if (input.outstandingAmount > candidate.totalGrossAmount) throw new HttpError(400, 'Outstanding balance cannot exceed the invoice total');
+  const balance = await readInvoiceBalance(number);
+  if (!balance || balance.header.soldToParty !== candidate.customer.customerNumber) throw new HttpError(409, `SAP's accounts do not match invoice ${number}, so reminders can't be started for it.`);
+  if (balance.verdict.action !== 'send') throw new HttpError(409, `No reminder can start for invoice ${number}: ${balance.verdict.note}.`);
+  if (!balance.dueDate || balance.dueDate > todayInIndia()) throw new HttpError(409, balance.dueDate ? `Invoice ${number} is not due until ${balance.dueDate} in SAP.` : `SAP has no due date for invoice ${number}.`);
+  if (Math.abs(input.outstandingAmount - balance.verdict.amount) > 0.005) throw new HttpError(409, `SAP now shows ${balance.verdict.amount} owed on invoice ${number}. Refresh the list and start again.`);
   const materialBlocker = await tmtMaterialBlocker(candidate.items);
   if (materialBlocker) throw new HttpError(409, materialBlocker);
   const recipient = candidate.contact.normalizedValue ?? '';
@@ -162,17 +170,17 @@ export async function startManualPaymentJourney(number: string, input: z.infer<t
   const contact = await client.from('customer_contacts').select('id').eq('id',invoice.contactId)
     .eq('is_active',true).eq('do_not_contact',false).eq('normalized_value',recipient).maybeSingle();
   if (contact.error || !contact.data) throw new HttpError(409,'The customer contact is inactive or marked do not contact');
-  const { data, error } = await client.rpc('start_manual_payment_journey', {
-    p_invoice_id: invoice.invoiceId, p_recipient: recipient, p_outstanding: input.outstandingAmount,
+  const { data, error } = await client.rpc('start_payment_journey_from_sap', {
+    p_invoice_id: invoice.invoiceId, p_recipient: recipient, p_outstanding: input.outstandingAmount, p_due_date: balance.dueDate,
     p_rules: rules, p_default_materials: [...sapTmtMaterialIds], p_username: username,
   });
-  if (error) throw new HttpError(error.code === 'PGRST202' ? 503 : 409, error.code === 'PGRST202' ? 'The manual payment journey SQL migration must be applied before starting journeys.' : error.message);
+  if (error) throw new HttpError(error.code === 'PGRST202' ? 503 : 409, error.code === 'PGRST202' ? 'The new payment journey database migration (20261208110000) must be applied before starting journeys.' : error.message);
   clearEligiblePaymentCache();
-  // Remember SAP's status at the start, so a payment that arrives later can be told apart from one that was already there.
+  // Remember what SAP showed at the start, so money that arrives later can be told apart from what was already there.
   const stored = await client.from('invoice_receivables').select('raw_data').eq('invoice_id', invoice.invoiceId).maybeSingle();
   const storedRaw = stored.data?.raw_data;
   if (storedRaw && typeof storedRaw === 'object' && !Array.isArray(storedRaw)) {
-    await client.from('invoice_receivables').update({ raw_data: { ...storedRaw, sap_clearing_baseline: clearingLetter(sapHeader) } }).eq('invoice_id', invoice.invoiceId);
+    await client.from('invoice_receivables').update({ raw_data: { ...storedRaw, sap_clearing_baseline: clearingLetter(sapHeader), sap_unlinked_baseline: balance.unmatched } }).eq('invoice_id', invoice.invoiceId);
   }
   return { caseId: Number(data) };
 }
@@ -196,9 +204,10 @@ export async function sendManualRemindersNow(caseIds: number[], username: string
   const receivables = await client.from('invoice_receivables').select('invoice_id,raw_data')
     .in('invoice_id', (found.data ?? []).map(row => Number(row.invoice_id)));
   if (receivables.error) throw new Error('Unable to read the selected journeys');
-  const manual = new Set((receivables.data ?? [])
-    .filter(row => (row.raw_data as { manual_payment_journey?: unknown } | null)?.manual_payment_journey === true)
-    .map(row => Number(row.invoice_id)));
+  type Raw = { manual_payment_journey?: unknown; reminder_wait?: { note?: string } } | null;
+  const manual = new Map((receivables.data ?? [])
+    .filter(row => (row.raw_data as Raw)?.manual_payment_journey === true)
+    .map(row => [Number(row.invoice_id), (row.raw_data as Raw)?.reminder_wait?.note ?? '']));
   const queued: number[] = [];
   const skipped: Array<{ caseId: number; reason: string }> = [];
   for (const id of ids) {
@@ -208,6 +217,7 @@ export async function sendManualRemindersNow(caseIds: number[], username: string
       : !manual.has(Number(row.invoice_id)) ? 'Not a manually started journey'
       : row.status !== 'active' ? 'Journey is stopped or paid'
       : Number.isNaN(nextAt) ? 'A reminder is already on its way'
+      : manual.get(Number(row.invoice_id)) ? manual.get(Number(row.invoice_id))!
       : nextAt <= Date.now() ? 'Already due — it will send shortly'
       : '';
     if (reason) { skipped.push({ caseId: id, reason }); continue; }

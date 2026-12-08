@@ -6,8 +6,10 @@ import { getSupabaseServerClient } from '../../lib/supabase.js';
 import { getCustomerSetting } from '../messaging/repository.js';
 import { auditUserId } from './settings.js';
 
-// Automatic payment reminders. Everything starts OFF: nothing starts by itself until an admin turns the
-// master switch on AND marks a customer as automatic. Stored in system_settings.auto_payment_reminders.
+// Who may receive payment reminders. Everything starts OFF. A customer must be turned on here before any
+// reminder can go to them, by hand or automatically; the master switch only decides whether due invoices of
+// turned-on customers start by themselves. Stored in system_settings.auto_payment_reminders. This is separate
+// from messaging approval, which also controls invoice documents.
 const KEY = 'auto_payment_reminders';
 
 const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
@@ -56,6 +58,13 @@ export async function getAutoSettings(): Promise<AutoSettings> {
   return parseAutoSettings(record(data?.settings) ? data.settings[KEY] : undefined);
 }
 
+export const REMINDERS_OFF = 'Payment reminders are off for this customer. Turn them on from Customers first.';
+
+/** Fails closed: if the switches cannot be read, nothing may be sent. */
+export async function assertRemindersOn(customerNumber: string): Promise<void> {
+  if (!(await getAutoSettings()).customers[customerNumber]) throw new HttpError(409, REMINDERS_OFF);
+}
+
 /** True when the server itself is set up to send payment reminders (the same gate the Start journey button uses). */
 export function serverCanSendReminders(): boolean {
   return env.PAYMENT_JOURNEY_MODE === 'manual' && env.PAYMENT_FOLLOW_UP_ENABLED && env.PAYMENT_FOLLOW_UP_SEND_ENABLED && env.MSG91_SEND_ENABLED;
@@ -82,7 +91,7 @@ export async function setAutoCustomer(customerNumber: string, on: boolean, actor
   if (on) {
     const setting = await getCustomerSetting(customerNumber);
     if (!setting?.enabled || !setting.approvedPhone || !setting.enabledAt) {
-      throw new HttpError(409, 'Turn messaging on for this customer first. Only an enabled customer can be made automatic.');
+      throw new HttpError(409, 'Turn messaging on for this customer first. Only an enabled customer can receive payment reminders.');
     }
   }
   const changed = await updateSettingsSection(KEY, (previous) => {

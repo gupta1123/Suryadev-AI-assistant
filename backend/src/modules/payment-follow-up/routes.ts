@@ -142,6 +142,8 @@ paymentFollowUpRouter.get('/auto/preview/:customerNumber', asyncHandler(async (r
 paymentFollowUpRouter.put('/auto/customers/:customerNumber', asyncHandler(async (request: AuthenticatedRequest, response) => {
   const body = z.object({ enabled: z.boolean() }).strict().parse(request.body ?? {});
   const saved = await setAutoCustomer(customerNumberSchema.parse(request.params.customerNumber), body.enabled, actorOf(request));
+  // The eligible list says who is turned on, so an older copy must not be shown.
+  clearEligiblePaymentCache();
   response.json({ data: { enabled: saved.enabled, goLiveDate: saved.goLiveDate, customers: Object.keys(saved.customers) } });
 }));
 paymentFollowUpRouter.post('/cases/:caseId/stop', asyncHandler(async (request: AuthenticatedRequest, response) => {

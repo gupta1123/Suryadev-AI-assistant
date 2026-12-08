@@ -485,6 +485,9 @@ export type PaymentFollowUpCase = {
       journey_settings?: ReminderSettings;
       sap_clearing_baseline?: string;
       journey_hold?: { reason: 'partly_paid_in_sap' | 'stopped_by_user'; at: string; by?: string | null };
+      /** Set while a running journey cannot send: the customer is off, or SAP has unmatched money. */
+      reminder_wait?: { note: string; at: string };
+      due_date_source?: string;
       payment_confirmation?: {
         source: string;
         marked_by?: string | null;
@@ -505,8 +508,11 @@ export type PaymentFollowUpCase = {
 
 export type EligiblePaymentInvoice = {
   invoiceNumber: string; customerNumber: string; customerName: string;
-  invoiceDate: string; dueDate: string; dueDays: number; amount: number; currency: string;
+  invoiceDate: string; dueDate: string; amount: number; invoiceAmount: number; currency: string;
   payment: PaymentState; paymentTerms: string | null; createdAt: string | null; recipient: string;
+  /** Why SAP's accounts say no reminder should go now. */
+  hold: string | null;
+  remindersOn: boolean;
 };
 
 export type PaymentState = 'not_paid' | 'partly_paid' | 'paid' | 'cancelled' | 'unknown' | 'unavailable';
@@ -515,7 +521,7 @@ export type AutoReminderState = { enabled: boolean; goLiveDate: string | null; c
 
 export type AutoPreview = {
   masterOn: boolean; goLiveDate: string | null; alreadyAutomatic: boolean; serverCanSend: boolean; toLast4: string | null;
-  timing: { dueDays: number; firstDelaySeconds: number; repeatDelaySeconds: number; maximum: number };
+  timing: { firstDelaySeconds: number; repeatDelaySeconds: number; maximum: number };
   wouldStart: Array<{ invoiceNumber: string; invoiceDate: string; dueDate: string; amount: number; currency: string }>;
   skipped: Array<{ invoiceNumber: string; invoiceDate: string; amount: number; currency: string; reason: string }>;
 };
@@ -524,8 +530,8 @@ export type EligibleManagers = { enabled: boolean; last4: string[]; reason: stri
 
 export type EligibleInvoiceDetails = {
   invoiceNumber: string; customerName: string; customerNumber: string;
-  invoiceDate: string; createdAt: string | null; amount: number; currency: string;
-  dueDate: string; dueDays: number; daysPastDue: number;
+  invoiceDate: string; createdAt: string | null; amount: number; owed: number | null; currency: string;
+  dueDate: string | null; daysPastDue: number | null; hold: string | null; remindersOn: boolean;
   payment: { state: PaymentState; label: string; clearingStatus: string | null; paymentTerms: string | null };
   delivery: { delivered: boolean; status: string | null; sentAt: string | null; deliveredAt: string | null; readAt: string | null; toLast4: string | null; attempts: number };
   items: Array<{ number: string; productId: string; description: string | null; quantity: number | null; unit: string | null; amount: number | null; batches: string[]; enabled: boolean }>;

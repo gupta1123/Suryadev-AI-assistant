@@ -1,10 +1,9 @@
 import { getSupabaseServerClient } from '../../lib/supabase.js';
 import { assertDocumentSendAllowed } from '../messaging/guard.js';
 import { assertInvoiceTmtAllowed } from '../messaging/tmt-materials.js';
-import { SapODataClient, escapeODataString } from '../invoice-delivery/sap-client.js';
-import { paymentDueDate, todayInIndia } from './policy.js';
-import { journeySettings, defaultReminderSettings } from './settings.js';
-import { clearingLetter, paymentStateFromSap } from './payment-status.js';
+import { todayInIndia } from './policy.js';
+import { assertRemindersOn } from './auto-settings.js';
+import { readInvoiceBalance } from './sap-balance.js';
 
 /** Fresh database + SAP gates. A job's manual flag alone is never permission. */
 export async function assertManualJourneyAllowed(caseId: number, invoiceId: number, recipient: string, cycleId: string, amount?: number): Promise<void> {
@@ -23,21 +22,18 @@ export async function assertManualJourneyAllowed(caseId: number, invoiceId: numb
   if (['paid','cancelled','written_off','disputed'].includes(balance.payment_status) || Number(balance.outstanding_amount) <= 0 ||
     (amount !== undefined && Number(balance.outstanding_amount) !== amount)) throw new Error('Outstanding balance changed or invoice is closed; sending is blocked');
   if (raw.journey_hold) throw new Error('This journey was stopped or put on hold; reminders are blocked');
-  const rules = journeySettings(raw, defaultReminderSettings());
-  if (balance.due_date !== paymentDueDate(invoice.billing_document_date, rules.dueDays) || balance.due_date > todayInIndia()) throw new Error('Invoice is not due under this journey’s frozen rules');
+  if (raw.due_date_source !== 'sap_net_due_date') throw new Error('This journey was started before due dates came from SAP; sending is blocked');
+  if (!balance.due_date || balance.due_date > todayInIndia()) throw new Error('Invoice is not due yet');
   if (invoice.billing_document_type !== 'F2' || invoice.is_cancelled) throw new Error('Invoice is cancelled or unsupported');
   const customer = Array.isArray(invoice.customers) ? invoice.customers[0] : invoice.customers;
   if (!customer?.sap_customer_number) throw new Error('Invoice customer is missing');
-  const live = await new SapODataClient().collection('API_BILLING_DOCUMENT_SRV','A_BillingDocument', {
-    filter: `BillingDocument eq '${escapeODataString(invoice.sap_billing_document)}'`, top: 1,
-  });
-  const header = live[0];
-  if (!header || header.BillingDocumentIsCancelled === true || header.BillingDocumentIsCancelled === 'true' || header.CancelledBillingDocument ||
-    String(header.SoldToParty) !== customer.sap_customer_number) throw new Error('SAP invoice is missing, cancelled, or belongs to another customer');
-  const sap = paymentStateFromSap(header);
-  if (sap.state === 'paid') throw new Error('SAP shows this invoice as fully paid; reminders are blocked');
-  // Partly paid is only a problem when it happened after the journey began: the amount in the message is then out of date.
-  if (sap.state === 'partly_paid' && raw.sap_clearing_baseline === 'A' && clearingLetter(header) === 'B') throw new Error('SAP now shows this invoice as partly paid; reminders are blocked');
+  await assertRemindersOn(customer.sap_customer_number);
+  const sap = await readInvoiceBalance(invoice.sap_billing_document,
+    typeof raw.sap_unlinked_baseline === 'number' ? raw.sap_unlinked_baseline : undefined);
+  if (!sap || sap.header.soldToParty !== customer.sap_customer_number) throw new Error('SAP invoice is missing or belongs to another customer');
+  // Paid, cancelled, unreadable, or money received but not matched: nothing goes out.
+  if (sap.verdict.action !== 'send') throw new Error(`Reminder blocked: ${sap.verdict.note}`);
+  if (Math.abs(sap.verdict.amount - Number(balance.outstanding_amount)) > 0.005) throw new Error('SAP now shows a different balance; sending is blocked');
   const route = await assertDocumentSendAllowed({ source:'sap',customerNumber:customer.sap_customer_number,recipient,
     documentDate:invoice.billing_document_date,documentCreatedAt:invoice.creation_datetime });
   if (route !== 'customer') throw new Error('Manual reminder must target the customer’s exact approved phone');
