@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppShell } from '../components/AppShell';
+import { EligibleCustomerPanel, customerAction, groupByCustomer } from '../components/EligibleCustomerPanel';
 import { EligibleInvoicePanel, PAYMENT_SHORT, PaymentPill } from '../components/EligibleInvoicePanel';
 import { FilterBar, FilterSelect, humanize, matchesSearch } from '../components/FilterBar';
 import { Modal } from '../components/Modal';
@@ -150,6 +151,9 @@ export function PaymentFollowUpsPage({
   const [eligibleLoading, setEligibleLoading] = useState(true);
   const [starting, setStarting] = useState<EligiblePaymentInvoice[] | null>(null);
   const [viewing, setViewing] = useState<EligiblePaymentInvoice | null>(null);
+  const [byCustomer, setByCustomer] = useState(false);
+  const [viewingCustomer, setViewingCustomer] = useState<string | null>(null);
+  const [returnTo, setReturnTo] = useState<string | null>(null);
   const [sendingNow, setSendingNow] = useState<PaymentFollowUpCase[] | null>(null);
   const [pickedInvoices, setPickedInvoices] = useState<Set<string>>(new Set());
   const [pickedCases, setPickedCases] = useState<Set<number>>(new Set());
@@ -231,6 +235,15 @@ export function PaymentFollowUpsPage({
     if (key === 'due') return timeOf(item.dueDate);
     return null;
   }), [eligible, search, eligiblePayment, overdue, amountBand, remindersFilter, startFilter, sort]);
+  const customerGroups = useMemo(() => sortRows(groupByCustomer(eligibleFiltered), sort, (group, key) => {
+    if (key === 'customer') return group.customerName.toLowerCase();
+    if (key === 'invoice') return group.invoices.length;
+    if (key === 'amount') return group.total;
+    if (key === 'due') return timeOf(group.oldestDue);
+    return null;
+  }), [eligibleFiltered, sort]);
+  const customerTotal = customerGroups.reduce((sum, group) => sum + group.total, 0);
+  const openCustomer = customerGroups.find((group) => group.customerNumber === viewingCustomer) ?? null;
   const bucketCounts: Record<Bucket,number> = { journey: searched.filter((item) => !isSettled(item)).length, paid: searched.filter(isSettled).length, eligible: eligibleFiltered.length };
   const filtered = useMemo(() => sortRows(searched.filter((item) => inBucket(item, bucket)), sort, (item, key) => {
     if (key === 'customer') return (item.customer?.display_name ?? '').toLowerCase();
@@ -244,6 +257,7 @@ export function PaymentFollowUpsPage({
   const filtersActive = Boolean(search || overdue || amountBand || (bucket !== 'eligible' && (reminder || paymentStatus)) || (bucket === 'eligible' && (eligiblePayment || remindersFilter || startFilter)));
   const pagination = usePagination(filtered, 'payment-cases', `${search}|${reminder}|${paymentStatus}|${bucket}|${overdue}|${amountBand}|${sort.key}${sort.dir}`);
   const eligiblePagination = usePagination(eligibleFiltered, 'payment-eligible', `${search}|${eligiblePayment}|${overdue}|${amountBand}|${remindersFilter}|${startFilter}|${sort.key}${sort.dir}`);
+  const customerPagination = usePagination(customerGroups, 'payment-eligible-customers', `${search}|${eligiblePayment}|${overdue}|${amountBand}|${remindersFilter}|${startFilter}|${sort.key}${sort.dir}`);
   const canStart = !eligibleError && !refreshing && Boolean(paymentConfig?.manualJourneys && paymentConfig.sendEnabled);
   const startable = (item: EligiblePaymentInvoice) => item.remindersOn && !item.hold;
   const startableShown = eligibleFiltered.filter(startable);
@@ -294,6 +308,7 @@ export function PaymentFollowUpsPage({
       {error && <div className="alert alert--error">{error}</div>}
 
       <section className="list-section">
+        <div className="tabs-row">
         <div className="seg-tabs" role="tablist" aria-label="Payment journey">
           {BUCKETS.map(({ key, label }) => (
             <button key={key} role="tab" aria-selected={bucket === key} className={bucket === key ? 'seg-tab seg-tab--active' : 'seg-tab'} type="button" onClick={() => setBucket(key)}>
@@ -301,6 +316,14 @@ export function PaymentFollowUpsPage({
             </button>
           ))}
         </div>
+        {bucket === 'eligible' && <div className="view-toggle" role="group" aria-label="Group the list">
+          <button type="button" aria-pressed={!byCustomer} onClick={() => setByCustomer(false)}>By invoice</button>
+          <button type="button" aria-pressed={byCustomer} onClick={() => setByCustomer(true)}>By customer</button>
+        </div>}
+        </div>
+        {bucket === 'eligible' && byCustomer && !eligibleLoading && customerGroups.length > 0 && (
+          <p className="list-summary"><strong>{formatCurrency(customerTotal, customerGroups[0]!.currency)}</strong> still owed by {customerGroups.length} {customerGroups.length === 1 ? 'customer' : 'customers'} across {eligibleFiltered.length} invoices</p>
+        )}
         {!loading && bucket !== 'eligible' && totalDue > 0 && (
           <p className="list-summary"><strong>{formatCurrency(totalDue, dueCurrency)}</strong> still to pay across {filtered.filter((item) => !isSettled(item)).length} invoices</p>
         )}
@@ -328,7 +351,28 @@ export function PaymentFollowUpsPage({
             </div>
           </div>}
           {eligibleError && <div className="alert alert--error" role="alert">Eligible invoices could not be refreshed: {eligibleError}. Starting a journey is disabled until refresh succeeds.</div>}
-          {eligibleLoading ? <div className="table-skeleton" role="status" aria-label="Reading invoices from SAP"><span /><span /><span /></div> : <div className="table-scroll"><table>
+          {eligibleLoading ? <div className="table-skeleton" role="status" aria-label="Reading invoices from SAP"><span /><span /><span /></div> : byCustomer ? <>
+            <div className="table-scroll"><table>
+              <thead><tr>
+                <SortHeader label="Customer" sortKey="customer" sort={sort} onSort={(key) => setSort((current) => nextSort(current, key))} />
+                <SortHeader label="Invoices" sortKey="invoice" sort={sort} onSort={(key) => setSort((current) => nextSort(current, key))} />
+                <SortHeader label="Total owed" sortKey="amount" sort={sort} onSort={(key) => setSort((current) => nextSort(current, key))} />
+                <SortHeader label="Oldest due" sortKey="due" sort={sort} onSort={(key) => setSort((current) => nextSort(current, key))} />
+                <th>Action</th>
+              </tr></thead>
+              <tbody>{customerPagination.pageRows.map((group) => {
+                const action = customerAction(group);
+                return <tr key={group.customerNumber} className="row-clickable" onClick={() => setViewingCustomer(group.customerNumber)}>
+                  <td><strong>{group.customerName}</strong><small>{group.customerNumber}</small></td>
+                  <td>{group.invoices.length}{group.partlyPaid > 0 && <small>{group.partlyPaid} partly paid</small>}</td>
+                  <td>{formatCurrency(group.total, group.currency)}</td>
+                  <td>{group.oldestDue ? formatDate(group.oldestDue) : '—'}{group.daysLate !== null && group.daysLate > 0 && <small>{group.daysLate} {group.daysLate === 1 ? 'day' : 'days'} late</small>}</td>
+                  <td><strong>{action.label}</strong>{action.note && <small>{action.note}</small>}</td>
+                </tr>;
+              })}</tbody>
+            </table>{customerGroups.length === 0 && <div className="empty-table"><strong>No customers</strong><p>Nothing matches your filters.</p></div>}</div>
+            <PaginationControls page={customerPagination.page} pageCount={customerPagination.pageCount} pageSize={customerPagination.pageSize} total={customerPagination.total} noun="customers" disabled={refreshing} onPageChange={customerPagination.setPage} onFit={customerPagination.setFit} />
+          </> : <><div className="table-scroll"><table>
             <thead><tr>
               <th className="select-cell"><input type="checkbox" aria-label="Select all invoices that can start" disabled={!canStart || startableShown.length === 0}
                 checked={startableShown.length > 0 && startableShown.every((item) => pickedInvoices.has(item.invoiceNumber))}
@@ -345,8 +389,8 @@ export function PaymentFollowUpsPage({
                 : item.hold ? <><strong>On hold</strong><small>{item.hold}</small></>
                 : <button className="button button--secondary" type="button" disabled={!canStart} onClick={() => setStarting([item])}>Start journey</button>}</td>
             </tr>)}</tbody>
-          </table>{eligibleFiltered.length === 0 && <div className="empty-table"><strong>No eligible invoices</strong><p>Invoices appear here when due, once delivered to the customer, provided their customer and all materials are enabled and no journey already exists.</p></div>}</div>}
-          <PaginationControls page={eligiblePagination.page} pageCount={eligiblePagination.pageCount} pageSize={eligiblePagination.pageSize} total={eligiblePagination.total} noun="invoices" disabled={refreshing} onPageChange={eligiblePagination.setPage} onFit={eligiblePagination.setFit} />
+          </table>{eligibleFiltered.length === 0 && <div className="empty-table"><strong>No eligible invoices</strong><p>Invoices appear here when due, once delivered to the customer, provided their customer and all materials are enabled and no journey already exists.</p></div>}</div>
+          <PaginationControls page={eligiblePagination.page} pageCount={eligiblePagination.pageCount} pageSize={eligiblePagination.pageSize} total={eligiblePagination.total} noun="invoices" disabled={refreshing} onPageChange={eligiblePagination.setPage} onFit={eligiblePagination.setFit} /></>}
         </> : loading ? <div className="table-skeleton"><span /><span /><span /></div> : cases.length > 0 && filtered.length === 0 ? (
           <div className="empty-table">
             <strong>{filtersActive ? 'Nothing matches your search' : 'Nothing in this group'}</strong>
@@ -389,8 +433,11 @@ export function PaymentFollowUpsPage({
           onComplete={(result) => { setDemoOpen(false); onNavigate(`/payments/${result.caseId}`); }}
         />
       )}
-      {viewing && <EligibleInvoicePanel invoice={viewing} canStart={canStart} onClose={() => setViewing(null)}
-        onStart={() => { const item = viewing; setViewing(null); setStarting([item]); }} />}
+      {openCustomer && !viewing && <EligibleCustomerPanel group={openCustomer} canStart={canStart} onClose={() => setViewingCustomer(null)}
+        onOpenInvoice={(item) => { setReturnTo(openCustomer.customerNumber); setViewing(item); }}
+        onStart={(items) => { setViewingCustomer(null); setStarting(items); }} />}
+      {viewing && <EligibleInvoicePanel invoice={viewing} canStart={canStart} onClose={() => { setViewing(null); if (returnTo) setViewingCustomer(returnTo); setReturnTo(null); }}
+        onStart={() => { const item = viewing; setViewing(null); setViewingCustomer(null); setReturnTo(null); setStarting([item]); }} />}
       {starting && paymentConfig && <StartJourneyPanel invoices={starting} config={paymentConfig} onClose={() => setStarting(null)}
         onFinished={async (caseId) => { setStarting(null); setPickedInvoices(new Set()); await load(true); if (caseId) onNavigate(`/payments/${caseId}`); }} />}
       {sendingNow && <SendNowPanel cases={sendingNow} onClose={() => setSendingNow(null)} onFinished={async () => { setSendingNow(null); setPickedCases(new Set()); await load(true); }} />}

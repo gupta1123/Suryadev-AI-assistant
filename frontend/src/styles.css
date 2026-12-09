@@ -1842,3 +1842,18 @@ button.ov-row:hover { background: var(--st-soft); }
 .sort-head svg { opacity: .4; }
 .sort-head:hover svg, .sort-head--active svg { opacity: 1; }
 .sort-head--active { color: #1a1714; }
+
+/* Eligible list: invoice / customer toggle and the customer panel */
+.tabs-row { margin-bottom: 14px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border-bottom: 1px solid #e7e3dc; }
+.tabs-row .seg-tabs { margin-bottom: 0; border-bottom: 0; min-width: 0; }
+.view-toggle { flex: 0 0 auto; display: inline-flex; margin-top: 4px; padding: 2px; border: 1px solid #e7e3dc; border-radius: 9px; background: #faf9f6; }
+.view-toggle button { padding: 5px 11px; border: 0; border-radius: 7px; color: #6b645b; background: transparent; font-size: .72rem; font-weight: 600; }
+.view-toggle button:hover { color: #1a1714; }
+.view-toggle button[aria-pressed="true"] { color: #1a1714; background: #fff; box-shadow: 0 1px 2px rgba(26, 23, 20, .12); }
+.ec-list { border: 1px solid #ece8df; border-radius: 14px; background: #fff; overflow: hidden; }
+.ec-row { width: 100%; padding: 11px 14px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; border: 0; border-bottom: 1px solid #f1eee7; background: transparent; text-align: left; font-size: .78rem; }
+.ec-row:last-child { border-bottom: 0; }
+.ec-row:hover { background: #faf9f6; }
+.ec-row__main, .ec-row__side { display: grid; gap: 2px; min-width: 0; }
+.ec-row__main small { color: #71717a; font-size: .68rem; }
+.ec-row__side { justify-items: end; font-variant-numeric: tabular-nums; }
