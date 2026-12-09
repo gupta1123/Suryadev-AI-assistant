@@ -93,11 +93,16 @@ async function discoverEligiblePaymentInvoices() {
     if (String(header.SoldToParty) !== customerNumber || header.TransactionCurrency !== 'INR') return [];
     const date = sapDateOnly(header.BillingDocumentDate);
     const created = combineSapDateAndTime(header.CreationDate, header.CreationTime);
-    if (documentDateBlocker({ documentDate: date, documentCreatedAt: created }, customer.enabledAt)) return [];
-    return [{ prior, customerNumber, customer, number, header, balance, date, created }];
+    const dates = { documentDate: date, documentCreatedAt: created };
+    // An invoice this app delivered must have been created after the customer was enabled. One it never delivered
+    // is only listed (held), so it is checked against the fixed cutoff alone and marked if it predates enabling.
+    const delivered = wasDeliveredToCustomer(prior.communication_jobs);
+    if (documentDateBlocker(dates, delivered ? customer.enabledAt : undefined)) return [];
+    const beforeEnabled = !delivered && Boolean(documentDateBlocker(dates, customer.enabledAt));
+    return [{ prior, customerNumber, customer, number, header, balance, date, created, delivered, beforeEnabled }];
   });
   const items = await readSapItems(due.map((item) => item.number));
-  const eligible = due.flatMap(({ prior, customerNumber, customer, number, header, balance, date, created }) => {
+  const eligible = due.flatMap(({ prior, customerNumber, customer, number, header, balance, date, created, delivered, beforeEnabled }) => {
     const lines = items.get(number) ?? [];
     if (materialItemsBlocker(lines.map(row => ({ itemNumber: String(row.BillingDocumentItem), productId: String(row.Material ?? ''), rawData: row })), materialState)) return [];
     const sapFacts = sapFactsFromHeader(header, created);
@@ -108,9 +113,9 @@ async function discoverEligiblePaymentInvoices() {
       payment: balance.verdict.payment, paymentTerms: sapFacts.paymentTerms, createdAt: sapFacts.createdAt,
       sap: sapFacts, recipient: customer.approvedPhone,
       /** False when SAP has the invoice but this app never delivered it on WhatsApp. */
-      delivered: wasDeliveredToCustomer(prior.communication_jobs),
+      delivered,
       /** Why no reminder should go now, or null. */
-      hold: !wasDeliveredToCustomer(prior.communication_jobs) ? 'Not delivered on WhatsApp by this app' : balance.verdict.action === 'wait' ? balance.verdict.note : null,
+      hold: !delivered ? (beforeEnabled ? 'Created before this customer was enabled, so not delivered here' : 'Not delivered on WhatsApp by this app') : balance.verdict.action === 'wait' ? balance.verdict.note : null,
       remindersOn: Boolean(reminderSwitches.customers[customerNumber]) }];
   });
   return [...new Map(eligible.map(row=>[row.invoiceNumber,row])).values()].sort((a,b) => a.dueDate.localeCompare(b.dueDate) || a.invoiceNumber.localeCompare(b.invoiceNumber));
