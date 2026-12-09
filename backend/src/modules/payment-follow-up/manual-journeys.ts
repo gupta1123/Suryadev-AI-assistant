@@ -20,6 +20,7 @@ export const startJourneySchema = z.object({
   confirmedUnpaid: z.literal(true), outstandingAmount: z.number().finite().positive().multipleOf(0.01),
 }).strict();
 
+const CUTOFF_TEXT = new Date(`${DOCUMENT_SEND_CUTOFF}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const DELIVERY_JOB_TYPES = ['invoice_delivery', 'manual_resend'];
 const SENT_MESSAGE_STATUSES = ['accepted', 'sent', 'delivered', 'read'];
 
@@ -70,14 +71,14 @@ async function discoverEligiblePaymentInvoices() {
   // must not refer to an invoice the customer never received here. The same cutoff date still applies.
   const listed = new Set(candidates.map((item) => item.prior.sap_billing_document));
   for (const open of (await listSapOpenInvoices()).invoices) {
-    if (!enabled.has(open.customerNumber) || listed.has(open.invoiceNumber) || finished.has(open.invoiceNumber) || (open.invoiceDate ?? '') < DOCUMENT_SEND_CUTOFF) continue;
+    if (!enabled.has(open.customerNumber) || listed.has(open.invoiceNumber) || finished.has(open.invoiceNumber)) continue;
     candidates.push({ prior: { sap_billing_document: open.invoiceNumber, customers: null, payment_follow_up_cases: null, invoice_receivables: null, communication_jobs: [] }, customerNumber: open.customerNumber });
   }
   // Due date and balance come from SAP's accounts, not from counting days after the invoice date.
   const today = todayInIndia();
   // Invoices already found paid, cancelled, out of range, or not due until a later day are not asked about again.
   const toRead = candidates.map((item) => item.prior.sap_billing_document).filter((number) => !knownNotEligible(number, today));
-  const headers = await readSapHeaders(toRead, "BillingDocumentType eq 'F2' and BillingDocumentDate ge datetime'2026-10-20T00:00:00'");
+  const headers = await readSapHeaders(toRead, "BillingDocumentType eq 'F2'");
   const balances = await balancesFor([...headers.values()]);
   if ([...balances.values()].some((balance) => !balance.readable)) throw new Error('SAP accounting could not be read, so the eligible list cannot be built');
   for (const number of toRead) {
@@ -97,12 +98,16 @@ async function discoverEligiblePaymentInvoices() {
     // An invoice this app delivered must have been created after the customer was enabled. One it never delivered
     // is only listed (held), so it is checked against the fixed cutoff alone and marked if it predates enabling.
     const delivered = wasDeliveredToCustomer(prior.communication_jobs);
-    if (documentDateBlocker(dates, delivered ? customer.enabledAt : undefined)) return [];
-    const beforeEnabled = !delivered && Boolean(documentDateBlocker(dates, customer.enabledAt));
-    return [{ prior, customerNumber, customer, number, header, balance, date, created, delivered, beforeEnabled }];
+    const dateProblem = documentDateBlocker(dates, customer.enabledAt);
+    if (delivered ? dateProblem : dateProblem && /missing or invalid/.test(dateProblem)) return [];
+    // Why an undelivered invoice cannot be reminded on date grounds: older than the cutoff, or created before the customer was enabled.
+    const dateHold = delivered || !dateProblem ? null
+      : dateProblem.includes('customer was enabled') ? 'Created before this customer was enabled, so not delivered here'
+        : `Dated before ${CUTOFF_TEXT}, so it was never delivered and reminders can't start`;
+    return [{ prior, customerNumber, customer, number, header, balance, date, created, delivered, dateHold }];
   });
   const items = await readSapItems(due.map((item) => item.number));
-  const eligible = due.flatMap(({ prior, customerNumber, customer, number, header, balance, date, created, delivered, beforeEnabled }) => {
+  const eligible = due.flatMap(({ prior, customerNumber, customer, number, header, balance, date, created, delivered, dateHold }) => {
     const lines = items.get(number) ?? [];
     if (materialItemsBlocker(lines.map(row => ({ itemNumber: String(row.BillingDocumentItem), productId: String(row.Material ?? ''), rawData: row })), materialState)) return [];
     const sapFacts = sapFactsFromHeader(header, created);
@@ -115,7 +120,7 @@ async function discoverEligiblePaymentInvoices() {
       /** False when SAP has the invoice but this app never delivered it on WhatsApp. */
       delivered,
       /** Why no reminder should go now, or null. */
-      hold: !delivered ? (beforeEnabled ? 'Created before this customer was enabled, so not delivered here' : 'Not delivered on WhatsApp by this app') : balance.verdict.action === 'wait' ? balance.verdict.note : null,
+      hold: !delivered ? (dateHold ?? 'Not delivered on WhatsApp by this app') : balance.verdict.action === 'wait' ? balance.verdict.note : null,
       remindersOn: Boolean(reminderSwitches.customers[customerNumber]) }];
   });
   return [...new Map(eligible.map(row=>[row.invoiceNumber,row])).values()].sort((a,b) => a.dueDate.localeCompare(b.dueDate) || a.invoiceNumber.localeCompare(b.invoiceNumber));
