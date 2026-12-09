@@ -161,7 +161,7 @@ export function PaymentDemoPage({ route, onNavigate, user, onLogout, loggingOut 
                 </tbody>
               </table>
             </div>
-            <PaginationControls page={pagination.page} pageCount={pagination.pageCount} pageSize={pagination.pageSize} total={pagination.total} noun="invoices" disabled={demo.refreshing} onPageChange={pagination.setPage} onPageSizeChange={pagination.setPageSize} />
+            <PaginationControls page={pagination.page} pageCount={pagination.pageCount} pageSize={pagination.pageSize} total={pagination.total} noun="invoices" disabled={demo.refreshing} onPageChange={pagination.setPage} onFit={pagination.setFit} />
           </>
         )}
       </section>

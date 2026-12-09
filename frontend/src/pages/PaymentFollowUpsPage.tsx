@@ -226,7 +226,7 @@ export function PaymentFollowUpsPage({
                 : <button className="button button--secondary" type="button" disabled={!canStart} onClick={() => setStarting([item])}>Start journey</button>}</td>
             </tr>)}</tbody>
           </table>{eligibleFiltered.length === 0 && <div className="empty-table"><strong>No eligible invoices</strong><p>Invoices appear here when due, once delivered to the customer, provided their customer and all materials are enabled and no journey already exists.</p></div>}</div>}
-          <PaginationControls page={eligiblePagination.page} pageCount={eligiblePagination.pageCount} pageSize={eligiblePagination.pageSize} total={eligiblePagination.total} noun="invoices" disabled={refreshing} onPageChange={eligiblePagination.setPage} onPageSizeChange={eligiblePagination.setPageSize} />
+          <PaginationControls page={eligiblePagination.page} pageCount={eligiblePagination.pageCount} pageSize={eligiblePagination.pageSize} total={eligiblePagination.total} noun="invoices" disabled={refreshing} onPageChange={eligiblePagination.setPage} onFit={eligiblePagination.setFit} />
         </> : loading ? <div className="table-skeleton"><span /><span /><span /></div> : cases.length > 0 && filtered.length === 0 ? (
           <div className="empty-table">
             <strong>{filtersActive ? 'Nothing matches your search' : 'Nothing in this group'}</strong>
@@ -256,7 +256,7 @@ export function PaymentFollowUpsPage({
               noun="invoices"
               disabled={refreshing}
               onPageChange={pagination.setPage}
-              onPageSizeChange={pagination.setPageSize}
+              onFit={pagination.setFit}
             />
           </>
         )}

@@ -181,7 +181,7 @@ export function InboxPage({
               total={pagination.total}
               noun="items"
               onPageChange={pagination.setPage}
-              onPageSizeChange={pagination.setPageSize}
+              onFit={pagination.setFit}
             />
           </>
         )}

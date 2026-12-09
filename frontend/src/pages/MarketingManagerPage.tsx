@@ -108,7 +108,7 @@ export function MarketingManagerPage(props: {
             ))}</tbody>
           </table></div>
         )}
-        {data && <PaginationControls page={page} pageCount={data.pageCount} pageSize={pageSize} total={data.total} noun="copies" onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} disabled={loading} />}
+        {data && <PaginationControls page={page} pageCount={data.pageCount} pageSize={pageSize} total={data.total} noun="copies" onPageChange={setPage} onFit={(size) => setPageSize((current) => (current === size ? current : size))} disabled={loading} />}
       </section>
     </AppShell>
   );

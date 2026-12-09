@@ -60,6 +60,7 @@ export function DeliveriesPage({
   const [status, setStatus] = useState('');
   const [type, setType] = useState('');
   const [range, setRange] = useState('');
+  const [attention, setAttention] = useState('');
   const requestSequence = useRef(0);
 
   const load = useCallback(async (silent = false) => {
@@ -72,6 +73,7 @@ export function DeliveriesPage({
       if (status) query.set('status', status);
       if (type) query.set('documentType', type);
       if (range) query.set('rangeDays', range);
+      if (attention) query.set('attention', 'true');
       const result = await apiRequest<OffsetPage<DeliveryJob>>(`/invoice-delivery/jobs?${query}`);
       if (requestId !== requestSequence.current) return;
       setJobs(result.items);
@@ -87,7 +89,7 @@ export function DeliveriesPage({
       setLoading(false);
       setRefreshing(false);
     }
-  }, [debouncedSearch, page, pageSize, range, status, type]);
+  }, [attention, debouncedSearch, page, pageSize, range, status, type]);
 
   useEffect(() => {
     apiRequest<DeliveryConfig>('/invoice-delivery/config')
@@ -100,7 +102,7 @@ export function DeliveriesPage({
     return () => window.clearTimeout(timeout);
   }, [search]);
 
-  useEffect(() => { setPage(1); }, [debouncedSearch, status, type, range]);
+  useEffect(() => { setPage(1); }, [debouncedSearch, status, type, range, attention]);
 
   useEffect(() => {
     void load();
@@ -116,13 +118,14 @@ export function DeliveriesPage({
     })),
   ];
 
-  const filtersActive = Boolean(search || status || type || range);
+  const filtersActive = Boolean(search || status || type || range || attention);
 
   function clearFilters() {
     setSearch('');
     setStatus('');
     setType('');
     setRange('');
+    setAttention('');
   }
 
   function changePageSize(size: number) {
@@ -162,6 +165,8 @@ export function DeliveriesPage({
           active={filtersActive}
           onClear={clearFilters}
         >
+          {!type && <FilterSelect label="Type" value={type} options={typeTabs.filter((tab) => tab.value).map((tab) => ({ value: tab.value, label: tab.label }))} onChange={setType} />}
+          <FilterSelect label="Show" value={attention} options={[{ value: 'true', label: 'Needs attention' }]} onChange={setAttention} />
           <FilterSelect label="Message status" value={status} options={[...MESSAGE_STATUS_FILTERS]} onChange={setStatus} />
           <FilterSelect label="Date" value={range} options={DATE_RANGE_OPTIONS} onChange={setRange} />
         </FilterBar>
@@ -181,7 +186,7 @@ export function DeliveriesPage({
               noun="documents"
               disabled={refreshing}
               onPageChange={setPage}
-              onPageSizeChange={changePageSize}
+              onFit={(size) => setPageSize((current) => (current === size ? current : size))}
             />
           </>
         )}

@@ -37,7 +37,7 @@ export function DeliveryTable({
             return (
               <tr key={job.id}>
                 <td><strong className="invoice-number">{invoice?.sap_billing_document ?? `Document #${job.id}`}</strong></td>
-                <td><span className="document-type-code">{invoice?.billing_document_type ?? job.metadata?.billing_document_type ?? '—'}</span><small>{billingDocumentLabel(invoice?.billing_document_type ?? job.metadata?.billing_document_type)}</small></td>
+                <td><span className="document-type-code" data-type={invoice?.billing_document_type ?? job.metadata?.billing_document_type}>{invoice?.billing_document_type ?? job.metadata?.billing_document_type ?? '—'}</span><small>{billingDocumentLabel(invoice?.billing_document_type ?? job.metadata?.billing_document_type)}</small></td>
                 <td>{customer?.display_name ?? '—'}</td>
                 <td className="mono">{job.metadata?.masked_recipient ?? '—'}</td>
                 <td>

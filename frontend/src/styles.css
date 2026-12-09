@@ -1830,3 +1830,9 @@ button.ov-row:hover { background: var(--st-soft); }
 .cp-change dd { margin: 0; font-size: 1rem; font-weight: 600; }
 .cp-change > div:first-child dd { color: #a1a1aa; text-decoration: line-through; }
 .cp-change__new { border-color: #fdba74 !important; background: #fff7ed; }
+
+/* Document type colours */
+.document-type-code[data-type="S1"] { color: #b91c1c; background: #fee2e2; }
+.document-type-code[data-type="G2"] { color: #15803d; background: #dcfce7; }
+.document-type-code[data-type="CBRE"] { color: #1d4ed8; background: #dbeafe; }
+.document-type-code[data-type="L2"] { color: #7e22ce; background: #f3e8ff; }

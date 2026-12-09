@@ -182,7 +182,7 @@ export function CustomersPage({
               noun="customers"
               disabled={refreshing}
               onPageChange={pagination.setPage}
-              onPageSizeChange={pagination.setPageSize}
+              onFit={pagination.setFit}
             />
           </>
         )}

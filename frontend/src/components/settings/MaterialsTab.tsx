@@ -97,7 +97,7 @@ export function MaterialsTab() {
               </li>
             ))}
           </ul>
-          <PaginationControls {...paging} noun="products" onPageChange={paging.setPage} onPageSizeChange={paging.setPageSize} />
+          <PaginationControls {...paging} noun="products" onPageChange={paging.setPage} onFit={paging.setFit} />
         </>
       )}
     </section>

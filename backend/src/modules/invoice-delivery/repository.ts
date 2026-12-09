@@ -227,6 +227,8 @@ export type DeliveryListFilters = {
   status?: DeliveryLifecycleFilter;
   documentType?: string;
   rangeDays?: number;
+  /** Failed, or still queued / sent-only a day after creation. */
+  needsAttention?: boolean;
 };
 
 export type DeliveryOffsetPage<T> = {
@@ -267,6 +269,10 @@ export async function listDeliveryJobsFilteredPage(
   }
   if (input.rangeDays) {
     query = query.gte('created_at', startOfIndiaDateRange(input.rangeDays));
+  }
+  if (input.needsAttention) {
+    const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    query = query.or(`status.eq.failed,and(status.in.(queued,processing,sent),created_at.lt.${dayAgo})`);
   }
   if (input.search?.trim()) {
     const matches = await findDeliverySearchMatches(client, input.search.trim());

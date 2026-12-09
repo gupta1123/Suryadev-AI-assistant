@@ -79,6 +79,7 @@ const listSchema = z.object({
   status: z.enum(['queued', 'sent', 'delivered', 'read', 'failed']).optional(),
   documentType: z.enum(SUPPORTED_BILLING_DOCUMENT_TYPES).optional(),
   rangeDays: z.coerce.number().int().refine((value) => [1, 7, 30, 90].includes(value)).optional(),
+  attention: z.literal('true').optional(),
 });
 
 const helpRequestListSchema = z.object({
@@ -475,6 +476,7 @@ invoiceDeliveryRouter.get(
             ...(input.status ? { status: input.status } : {}),
             ...(input.documentType ? { documentType: input.documentType } : {}),
             ...(input.rangeDays ? { rangeDays: input.rangeDays } : {}),
+            ...(input.attention ? { needsAttention: true } : {}),
           })
         : input.paginated
           ? await listDeliveryJobsPage(input.limit, input.beforeId)
