@@ -20,7 +20,6 @@ import { PaginationControls, usePagination } from '../components/PaginationContr
 import { StatusBadge } from '../components/StatusBadge';
 import { apiRequest } from '../lib/api';
 import { formatCurrency, formatDate, formatDateTime, formatPhone, formatRelative, toMessage } from '../lib/format';
-import { useSapUnpaid } from '../lib/sap-unpaid';
 import {
   relationOne,
   type AdminUser,
@@ -30,8 +29,6 @@ import {
   type PaymentTestPreview,
   type PaymentTestRunResult,
   type EligiblePaymentInvoice,
-  type SapUnpaidInvoice,
-  type SapUnpaidResult,
 } from '../types';
 
 const DAY_MS = 86_400_000;
@@ -147,7 +144,6 @@ export function PaymentFollowUpsPage({
   const [startFilter, setStartFilter] = useState('');
   const [sort, setSort] = useState<Sort>(DEFAULT_SORT);
   const [bucket, setBucket] = useState<Bucket>('journey');
-  const sapUnpaid = useSapUnpaid();
   const [demoOpen, setDemoOpen] = useState(false);
   const [eligible, setEligible] = useState<EligiblePaymentInvoice[]>([]);
   const [eligibleError, setEligibleError] = useState('');
@@ -235,7 +231,7 @@ export function PaymentFollowUpsPage({
     if (key === 'due') return timeOf(item.dueDate);
     return null;
   }), [eligible, search, eligiblePayment, overdue, amountBand, remindersFilter, startFilter, sort]);
-  const bucketCounts: Record<Bucket,number> = { journey: searched.filter((item) => !isSettled(item)).length, paid: searched.filter(isSettled).length, eligible: eligibleFiltered.length, sap: sapUnpaid.data?.invoices.length ?? 0 };
+  const bucketCounts: Record<Bucket,number> = { journey: searched.filter((item) => !isSettled(item)).length, paid: searched.filter(isSettled).length, eligible: eligibleFiltered.length };
   const filtered = useMemo(() => sortRows(searched.filter((item) => inBucket(item, bucket)), sort, (item, key) => {
     if (key === 'customer') return (item.customer?.display_name ?? '').toLowerCase();
     if (key === 'invoice') return item.invoice?.sap_billing_document ?? null;
@@ -301,11 +297,10 @@ export function PaymentFollowUpsPage({
         <div className="seg-tabs" role="tablist" aria-label="Payment journey">
           {BUCKETS.map(({ key, label }) => (
             <button key={key} role="tab" aria-selected={bucket === key} className={bucket === key ? 'seg-tab seg-tab--active' : 'seg-tab'} type="button" onClick={() => setBucket(key)}>
-              {label}<span>{(key === 'eligible' && eligibleLoading) || (key === 'sap' && sapUnpaid.loading) ? '…' : bucketCounts[key]}</span>
+              {label}<span>{key === 'eligible' && eligibleLoading ? '…' : bucketCounts[key]}</span>
             </button>
           ))}
         </div>
-        {bucket === 'sap' ? <SapUnpaidList result={sapUnpaid.data} loading={sapUnpaid.loading} failed={sapUnpaid.failed} /> : <>
         {!loading && bucket !== 'eligible' && totalDue > 0 && (
           <p className="list-summary"><strong>{formatCurrency(totalDue, dueCurrency)}</strong> still to pay across {filtered.filter((item) => !isSettled(item)).length} invoices</p>
         )}
@@ -385,7 +380,6 @@ export function PaymentFollowUpsPage({
             />
           </>
         )}
-        </>}
       </section>
 
       {demoOpen && paymentConfig && (
@@ -404,13 +398,12 @@ export function PaymentFollowUpsPage({
   );
 }
 
-type Bucket = 'journey' | 'eligible' | 'paid' | 'sap';
+type Bucket = 'journey' | 'eligible' | 'paid';
 
 const BUCKETS: Array<{ key: Bucket; label: string }> = [
   { key: 'journey', label: 'In the journey' },
   { key: 'eligible', label: 'All eligible' },
   { key: 'paid', label: 'Paid' },
-  { key: 'sap', label: 'All unpaid in SAP' },
 ];
 
 // Demo journeys from before manual mode were never started by anyone here; keep them out of the working list.
@@ -752,80 +745,5 @@ export function PaymentTestModal({
         </>
       )}
     </Modal>
-  );
-}
-
-function SapUnpaidList({ result, loading, failed }: { result: SapUnpaidResult | null; loading: boolean; failed: boolean }) {
-  const [search, setSearch] = useState('');
-  const [overdue, setOverdue] = useState('');
-  const [amountBand, setAmountBand] = useState('');
-  const [status, setStatus] = useState('');
-  const [sort, setSort] = useState<Sort>(DEFAULT_SORT);
-  const rows = useMemo(() => sortRows((result?.invoices ?? []).filter((item) =>
-    (!status || item.status === status)
-    && overdueMatches(overdue, item.dueDate)
-    && amountMatches(amountBand, item.amount)
-    && matchesSearch(search, item.customerName, item.customerNumber, item.invoiceNumber)), sort, (item: SapUnpaidInvoice, key) => {
-    if (key === 'customer') return item.customerName.toLowerCase();
-    if (key === 'invoice') return item.invoiceNumber;
-    if (key === 'amount') return item.amount;
-    if (key === 'due') return timeOf(item.dueDate);
-    return null;
-  }), [result, search, overdue, amountBand, status, sort]);
-  const pagination = usePagination(rows, 'payment-sap-unpaid', `${search}|${overdue}|${amountBand}|${status}|${sort.key}${sort.dir}`);
-  const onSort = (key: SortKey) => setSort((current) => nextSort(current, key));
-  const active = Boolean(search || overdue || amountBand || status);
-  const total = rows.reduce((sum, item) => sum + item.amount, 0);
-  const customers = new Set(rows.map((item) => item.customerNumber)).size;
-
-  if (loading) return <div className="table-skeleton" role="status" aria-label="Reading unpaid invoices from SAP"><span /><span /><span /></div>;
-  if (failed || !result) return <div className="alert alert--error" role="alert">Unpaid invoices could not be read from SAP. Try Refresh in a moment.</div>;
-  return (
-    <>
-      <p className="list-summary"><strong>{formatCurrency(total, 'INR')}</strong> still unpaid across {rows.length} invoices from {customers} customers · due invoices with enabled products · read from SAP{' '}{formatRelative(result.checkedAt)} · for viewing only</p>
-      <FilterBar
-        search={search}
-        searchPlaceholder="Search customer or invoice"
-        onSearchChange={setSearch}
-        active={active}
-        onClear={() => { setSearch(''); setOverdue(''); setAmountBand(''); setStatus(''); }}
-      >
-        <FilterSelect label="Overdue" value={overdue} options={OVERDUE_OPTIONS.filter((option) => option.value !== 'notdue')} onChange={setOverdue} />
-        <FilterSelect label="Amount" value={amountBand} options={AMOUNT_OPTIONS} onChange={setAmountBand} />
-        <FilterSelect label="Status" value={status} options={[{ value: 'not_paid', label: 'Not paid' }, { value: 'partly_paid', label: 'Partly paid' }]} onChange={setStatus} />
-      </FilterBar>
-      {rows.length === 0 ? (
-        <div className="empty-table"><strong>{active ? 'Nothing matches your search' : 'No unpaid invoices'}</strong><p>{active ? 'Try a different search or clear the filters.' : 'SAP shows no open invoices.'}</p></div>
-      ) : (
-        <>
-          <div className="table-scroll">
-            <table>
-              <thead><tr>
-                <SortHeader label="Customer" sortKey="customer" sort={sort} onSort={onSort} />
-                <SortHeader label="Invoice" sortKey="invoice" sort={sort} onSort={onSort} />
-                <SortHeader label="Still owed" sortKey="amount" sort={sort} onSort={onSort} />
-                <th>Status</th>
-                <SortHeader label="Due date" sortKey="due" sort={sort} onSort={onSort} />
-                <th>Customer overall</th>
-              </tr></thead>
-              <tbody>{pagination.pageRows.map((item) => (
-                <tr key={item.invoiceNumber}>
-                  <td><strong>{item.customerName}</strong><small>{item.customerNumber}</small></td>
-                  <td><span className="invoice-number">{item.invoiceNumber}</span><small>{formatDate(item.invoiceDate)}</small></td>
-                  <td>{formatCurrency(item.amount, 'INR')}{item.amount < item.invoiceAmount && <small>of {formatCurrency(item.invoiceAmount, 'INR')}</small>}</td>
-                  <td><PaymentPill state={item.status} /></td>
-                  <td>{formatDate(item.dueDate)}<small className={item.daysLate > 0 ? 'text-danger' : ''}>{item.daysLate > 0 ? `${item.daysLate} ${item.daysLate === 1 ? 'day' : 'days'} late` : 'Due today'}</small></td>
-                  <td>
-                    {item.customerNet > 0 ? <strong>Owes {formatCurrency(item.customerNet, 'INR')}</strong> : <strong>In credit {formatCurrency(Math.abs(item.customerNet), 'INR')}</strong>}
-                    {item.customerUnmatched > 0 && <small>{formatCurrency(item.customerUnmatched, 'INR')} payment not matched</small>}
-                  </td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </div>
-          <PaginationControls page={pagination.page} pageCount={pagination.pageCount} pageSize={pagination.pageSize} total={pagination.total} noun="invoices" onPageChange={pagination.setPage} onFit={pagination.setFit} />
-        </>
-      )}
-    </>
   );
 }
