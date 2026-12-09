@@ -1,14 +1,14 @@
 import { env } from '../../config/env.js';
 import { HttpError } from '../../lib/http.js';
 import { getSupabaseServerClient } from '../../lib/supabase.js';
-import { combineSapDateAndTime } from '../invoice-delivery/sap-source.js';
+import { combineSapDateAndTime, sapDateOnly } from '../invoice-delivery/sap-source.js';
 import { documentDateBlocker } from '../messaging/document-date-policy.js';
 import { resolveManagerCopyRecipients } from '../messaging/guard.js';
 import { getCustomerSetting } from '../messaging/repository.js';
 import { materialEnabled, readMaterialState } from '../messaging/tmt-materials.js';
 import { todayInIndia } from './policy.js';
 import { getAutoSettings } from './auto-settings.js';
-import { balancesFor, readSapHeaders } from './sap-balance.js';
+import { balancesFor, readSapHeaders, readSapItems } from './sap-balance.js';
 import { getReminderSettings } from './settings.js';
 import { cachedEligibleRow, wasDeliveredToCustomer } from './manual-journeys.js';
 import { sapFactsFromHeader, type PaymentState, type SapInvoiceFacts } from './payment-status.js';
@@ -67,8 +67,36 @@ const INVOICE_COLUMNS = 'id,sap_billing_document,billing_document_date,creation_
 async function readInvoice(number: string): Promise<Row> {
   const found = await getSupabaseServerClient().from('invoices').select(INVOICE_COLUMNS).eq('sap_billing_document', number).maybeSingle();
   if (found.error) throw new Error('Unable to read this invoice');
-  if (!found.data) throw new HttpError(404, `Invoice ${number} was not found`);
-  return found.data as unknown as Row;
+  if (found.data) return found.data as unknown as Row;
+  return readInvoiceFromSap(number);
+}
+
+/**
+ * An unpaid invoice this app never delivered is not in its database. It is still shown (held), so build the
+ * same picture from SAP: header, customer and product lines. Read-only.
+ */
+async function readInvoiceFromSap(number: string): Promise<Row> {
+  const header = (await readSapHeaders([number])).get(number);
+  if (!header) throw new HttpError(404, `Invoice ${number} was not found`);
+  const customerNumber = text(header.SoldToParty);
+  const [items, named] = await Promise.all([
+    readSapItems([number]),
+    customerNumber ? getSupabaseServerClient().from('customers').select('display_name').eq('sap_customer_number', customerNumber).maybeSingle() : Promise.resolve(null),
+  ]);
+  return {
+    sap_billing_document: number,
+    billing_document_date: sapDateOnly(header.BillingDocumentDate),
+    creation_datetime: combineSapDateAndTime(header.CreationDate, header.CreationTime),
+    total_gross_amount: Number(header.TotalGrossAmount ?? 0),
+    transaction_currency: text(header.TransactionCurrency) || 'INR',
+    customers: [{ display_name: text(named?.data?.display_name) || customerNumber, sap_customer_number: customerNumber }],
+    invoice_items: (items.get(number) ?? []).map((line) => ({
+      sap_item_number: text(line.BillingDocumentItem), product_id: text(line.Material), description: text(line.BillingDocumentItemText),
+      quantity: line.BillingQuantity ?? null, quantity_unit: text(line.BillingQuantityUnit), net_amount: line.NetAmount ?? null,
+      tax_amount: line.TaxAmount ?? null, batch: text(line.Batch),
+    })),
+    communication_jobs: [],
+  };
 }
 
 type SapView = { facts: SapInvoiceFacts; dueDate: string | null; owed: number | null; hold: string | null };
