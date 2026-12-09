@@ -30,6 +30,7 @@ import {
   stopPaymentFollowUpScheduler,
 } from './modules/payment-follow-up/scheduler.js';
 import { startPaymentDemoScheduler, stopPaymentDemoScheduler } from './modules/payment-demo/runtime.js';
+import { keepEligibleListWarm } from './modules/payment-follow-up/manual-journeys.js';
 
 const server = app.listen(env.PORT, () => {
   console.log(`SuryaDev API listening on http://localhost:${env.PORT}`);
@@ -44,6 +45,7 @@ if (isSupabaseServiceConfigured) {
   startPaymentFollowUpWorker();
   startPaymentFollowUpScheduler();
   startPaymentDemoScheduler();
+  keepEligibleListWarm();
 }
 
 function shutdown(signal: string) {

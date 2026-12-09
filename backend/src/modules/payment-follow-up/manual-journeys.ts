@@ -160,6 +160,22 @@ const ELIGIBLE_STALE_MS = 180_000;
 
 /** The list is rebuilt from SAP, which is slow; a recent copy is reused and one rebuild is shared by all callers. */
 export async function listEligiblePaymentInvoices(): Promise<EligibleRows> {
+  lastAsked = Date.now();
+  return loadEligiblePaymentInvoices();
+}
+
+let lastAsked = 0;
+/**
+ * A cold rebuild takes about 35 seconds, longer than a browser request is allowed to wait, so the first person after a
+ * restart would see an error. Build once at start-up, then keep the list fresh while someone has used it recently.
+ */
+export function keepEligibleListWarm(): void {
+  const refresh = () => { loadEligiblePaymentInvoices().catch((error: unknown) => console.error('Eligible list warm-up failed:', error instanceof Error ? error.message : error)); };
+  setTimeout(refresh, 5_000).unref();
+  setInterval(() => { if (Date.now() - lastAsked < 30 * 60_000) refresh(); }, 120_000).unref();
+}
+
+async function loadEligiblePaymentInvoices(): Promise<EligibleRows> {
   const age = eligibleCache ? Date.now() - eligibleCache.at : Infinity;
   if (eligibleCache && age < ELIGIBLE_FRESH_MS) return eligibleCache.rows;
   if (!eligibleRefresh) {
