@@ -54,6 +54,7 @@ export function PaymentFollowUpsPage({
   const [demoOpen, setDemoOpen] = useState(false);
   const [eligible, setEligible] = useState<EligiblePaymentInvoice[]>([]);
   const [eligibleError, setEligibleError] = useState('');
+  const [eligibleLoading, setEligibleLoading] = useState(true);
   const [starting, setStarting] = useState<EligiblePaymentInvoice[] | null>(null);
   const [viewing, setViewing] = useState<EligiblePaymentInvoice | null>(null);
   const [sendingNow, setSendingNow] = useState<PaymentFollowUpCase[] | null>(null);
@@ -62,22 +63,26 @@ export function PaymentFollowUpsPage({
 
   const load = useCallback(async (silent = false) => {
     if (silent) setRefreshing(true);
+    // The eligible list is built from SAP and is the slow one. It loads on its own, so the journeys show first.
+    const eligibleRequest = apiRequest<EligiblePaymentInvoice[]>('/payment-follow-up/eligible')
+      .then((rows) => { setEligibleError(''); setEligible(rows); })
+      .catch((cause) => { setEligibleError(toMessage(cause)); })
+      .finally(() => setEligibleLoading(false));
     try {
-      const [nextPaymentConfig, nextCases, nextEligible] = await Promise.all([
+      const [nextPaymentConfig, nextCases] = await Promise.all([
         apiRequest<PaymentFollowUpConfig>('/payment-follow-up/config'),
         apiRequest<PaymentFollowUpCase[]>('/payment-follow-up/cases'),
-        apiRequest<EligiblePaymentInvoice[]>('/payment-follow-up/eligible').then((rows) => { setEligibleError(''); return rows; }).catch((cause) => { setEligibleError(toMessage(cause)); return null; }),
       ]);
       setPaymentConfig(nextPaymentConfig);
       setCases(nextCases);
-      if (nextEligible) setEligible(nextEligible);
       setError('');
     } catch (loadError) {
       setError(toMessage(loadError));
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
+    await eligibleRequest;
+    setRefreshing(false);
   }, []);
 
   useEffect(() => { void load(); }, [load]);
@@ -177,7 +182,7 @@ export function PaymentFollowUpsPage({
         <div className="seg-tabs" role="tablist" aria-label="Payment journey">
           {BUCKETS.map(({ key, label }) => (
             <button key={key} role="tab" aria-selected={bucket === key} className={bucket === key ? 'seg-tab seg-tab--active' : 'seg-tab'} type="button" onClick={() => setBucket(key)}>
-              {label}<span>{bucketCounts[key]}</span>
+              {label}<span>{key === 'eligible' && eligibleLoading ? '…' : bucketCounts[key]}</span>
             </button>
           ))}
         </div>
@@ -204,7 +209,7 @@ export function PaymentFollowUpsPage({
             </div>
           </div>}
           {eligibleError && <div className="alert alert--error" role="alert">Eligible invoices could not be refreshed: {eligibleError}. Starting a journey is disabled until refresh succeeds.</div>}
-          {loading ? <div className="table-skeleton"><span /><span /></div> : <div className="table-scroll"><table>
+          {eligibleLoading ? <div className="table-skeleton" role="status" aria-label="Reading invoices from SAP"><span /><span /><span /></div> : <div className="table-scroll"><table>
             <thead><tr>
               <th className="select-cell"><input type="checkbox" aria-label="Select all invoices that can start" disabled={!canStart || startableShown.length === 0}
                 checked={startableShown.length > 0 && startableShown.every((item) => pickedInvoices.has(item.invoiceNumber))}

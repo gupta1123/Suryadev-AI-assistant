@@ -8,7 +8,8 @@ Object.assign(process.env, {
   WHATSAPP_TEST_RECIPIENTS:'917019339764',PAYMENT_TEST_RECIPIENTS:'917019339764',
 });
 const { assertManualJourneyAllowed } = await import('./journey-guard.js');
-const { startJourneySchema, listEligiblePaymentInvoices, wasDeliveredToCustomer } = await import('./manual-journeys.js');
+const { forgetSapFacts } = await import('./sap-balance.js');
+const { startJourneySchema, listEligiblePaymentInvoices, clearEligiblePaymentCache, wasDeliveredToCustomer } = await import('./manual-journeys.js');
 const { env } = await import('../../config/env.js');
 
 it('requires explicit unpaid confirmation and a real balance, and nothing else', () => {
@@ -30,7 +31,9 @@ const entry=(over:Record<string,unknown>)=>({FiscalYear:'2026',CompanyCode:'1000
 const named=(url:URL,field:string)=>[...(url.searchParams.get('$filter')??'').matchAll(new RegExp(`\\b${field} eq '([^']+)'`,'g'))].map(match=>match[1]!);
 
 it('eligible list is read-only, uses the SAP due date and balance, and leaves out paid, started, not-yet-due, unposted, Off-material and undelivered invoices',async(t)=>{
+  forgetSapFacts();
   const writes:string[]=[];
+  const asked:Record<string,string[][]>={headers:[],items:[]};
   const docs:Record<string,{accounting:string;due:string}>={ELIGIBLE:{accounting:'E',due:'2026-10-27'},OFF:{accounting:'O',due:'2026-10-27'},NOTDUE:{accounting:'N',due:'2099-01-01'},NOENTRY:{accounting:'',due:'2026-10-27'}};
   const http=t.mock.method(globalThis,'fetch',async(input: Parameters<typeof fetch>[0],init?:RequestInit)=>{
     const url=new URL(String(input));
@@ -54,6 +57,7 @@ it('eligible list is read-only, uses the SAP due date and balance, and leaves ou
     ]);
     if(path.endsWith('/A_BillingDocument')){
       assert.ok(named(url,'BillingDocument').length,'SAP must be asked about named invoices, not a whole customer');
+      asked.headers!.push(named(url,'BillingDocument'));
       return Response.json({d:{results:named(url,'BillingDocument').filter(number=>docs[number]).map(number=>({BillingDocument:number,SoldToParty:'510191',PayerParty:'510191',CompanyCode:'1000',FiscalYear:'2026',AccountingDocument:docs[number]!.accounting,InvoiceClearingStatus:'B',CustomerPaymentTerms:'Z002',BillingDocumentDate:day('2026-10-24'),CreationDate:day('2026-10-24'),CreationTime:'PT14H0M0S',TotalGrossAmount:'1000',TransactionCurrency:'INR'}))}});
     }
     if(path.endsWith('/A_OperationalAcctgDocItemCube')){
@@ -61,6 +65,7 @@ it('eligible list is read-only, uses the SAP due date and balance, and leaves ou
       if(filter.includes('InvoiceReference eq')||filter.includes('ClearingAccountingDocument eq'))return Response.json({d:{results:[]}});
       return Response.json({d:{results:Object.values(docs).filter(doc=>doc.accounting&&named(url,'AccountingDocument').includes(doc.accounting)).map(doc=>entry({AccountingDocument:doc.accounting,DebitCreditCode:'S',AmountInCompanyCodeCurrency:'600',NetDueDate:day(doc.due)}))}});
     }
+    if(path.endsWith('/A_BillingDocumentItem')){asked.items!.push(named(url,'BillingDocument'));}
     if(path.endsWith('/A_BillingDocumentItem'))return Response.json({d:{results:named(url,'BillingDocument').map(number=>({BillingDocument:number,BillingDocumentItem:'10',Material:number==='OFF'?'30000032':'30000123'}))}});
     throw new Error('Unexpected discovery request: '+path);
   });
@@ -76,6 +81,15 @@ it('eligible list is read-only, uses the SAP due date and balance, and leaves ou
     assert.equal(rows[0]!.remindersOn,true);
     assert.equal(rows[0]!.customerName,'CASTLE BUILDERS');
     assert.deepEqual(writes,[]);
+    // A second build does not ask SAP again about what cannot have changed: invoices not due yet, and product lines.
+    asked.headers!.length=0; asked.items!.length=0;
+    clearEligiblePaymentCache();
+    const again=await listEligiblePaymentInvoices();
+    assert.deepEqual(again.map(row=>row.invoiceNumber),['ELIGIBLE']);
+    const headerNumbers=asked.headers!.flat();
+    assert.ok(!headerNumbers.includes('NOTDUE'),'an invoice known to be not due yet is not asked about again');
+    assert.ok(headerNumbers.includes('ELIGIBLE')&&headerNumbers.includes('NOENTRY'),'invoices that could change are asked about again');
+    assert.deepEqual(asked.items,[],'product lines already read are not read again');
   }finally{http.mock.restore();}
 });
 

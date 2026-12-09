@@ -12,11 +12,11 @@ const CUSTOMER_CHUNK = 20;
 /** How many batches are read from SAP at the same time. */
 const PARALLEL_READS = 5;
 
-async function inBatches<T>(items: T[], size: number, work: (batch: T[]) => Promise<void>): Promise<void> {
+async function inBatches<T>(items: T[], size: number, work: (batch: T[]) => Promise<void>, parallel = PARALLEL_READS): Promise<void> {
   const batches: T[][] = [];
   for (let at = 0; at < items.length; at += size) batches.push(items.slice(at, at + size));
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(PARALLEL_READS, batches.length) }, async () => {
+  await Promise.all(Array.from({ length: Math.min(parallel, batches.length) }, async () => {
     while (next < batches.length) await work(batches[next++]!);
   }));
 }
@@ -100,7 +100,8 @@ export function accountingFrom(header: DemoHeader, own: ODataRecord[], reference
   };
 }
 
-export function createDemoSap(billing: () => Reader, accounting: () => Reader): DemoSap {
+/** `parallel` is how many batches are read from SAP at the same time. */
+export function createDemoSap(billing: () => Reader, accounting: () => Reader, parallel = PARALLEL_READS): DemoSap {
   // Kept briefly: reminders go to the number saved in SAP, so a change there has to be picked up.
   const customers = new Map<string, { at: number; value: DemoCustomer }>();
   return {
@@ -195,7 +196,7 @@ export function createDemoSap(billing: () => Reader, accounting: () => Reader): 
           const reason = error instanceof Error ? error.message : 'unknown SAP error';
           for (const header of chunk) answers.set(header.billingDocument, { ok: false, reason });
         }
-      });
+      }, parallel);
       return answers;
     },
   };

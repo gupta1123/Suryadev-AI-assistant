@@ -6,7 +6,26 @@ import { headerStop, judge, type DemoHeader, type DemoVerdict } from '../payment
 import { createDemoSap, toHeader } from '../payment-demo/sap.js';
 
 const BATCH = 40;
-const PARALLEL = 5;
+/** Header and product-line reads run this many at a time. Each accounts batch is three reads, so it uses fewer. */
+const PARALLEL = 12;
+const ACCOUNTS_PARALLEL = 8;
+
+// Facts about an invoice that cannot change, or not before a known day, are remembered so the next list
+// does not ask SAP again. Held in memory only; a restart simply starts fresh.
+const CLOSED_MS = 6 * 3_600_000;
+const NOT_DUE_MS = 3_600_000;
+const known = new Map<string, { at: number; dueDate: string | null }>();
+const itemsSeen = new Map<string, ODataRecord[]>();
+
+/** True when this invoice was already found closed (paid, cancelled, not a reminder invoice) or not due until a later day. */
+export function knownNotEligible(number: string, today: string): boolean {
+  const entry = known.get(number);
+  if (!entry) return false;
+  if (Date.now() - entry.at > (entry.dueDate ? NOT_DUE_MS : CLOSED_MS)) { known.delete(number); return false; }
+  return !entry.dueDate || entry.dueDate > today;
+}
+export function rememberNotEligible(number: string, dueDate: string | null = null): void { known.set(number, { at: Date.now(), dueDate }); }
+export function forgetSapFacts(): void { known.clear(); itemsSeen.clear(); }
 
 export type SapBalance = {
   header: DemoHeader;
@@ -50,7 +69,13 @@ export async function readSapHeaders(numbers: string[], also?: string): Promise<
 export async function readSapItems(numbers: string[]): Promise<Map<string, ODataRecord[]>> {
   const found = new Map<string, ODataRecord[]>();
   const client = new SapODataClient();
-  await inBatches([...new Set(numbers)], async (batch) => {
+  // The product lines of an invoice never change once it is issued.
+  const wanted = [...new Set(numbers)].filter((number) => {
+    const seen = itemsSeen.get(number);
+    if (seen) found.set(number, seen);
+    return !seen;
+  });
+  await inBatches(wanted, async (batch) => {
     const rows = await client.collection('API_BILLING_DOCUMENT_SRV', 'A_BillingDocumentItem', { filter: either(batch) });
     // A full page of 5000 would mean lines were cut off, and an unseen product could slip through.
     if (rows.length >= 5000) throw new Error('Unable to inspect all material lines');
@@ -58,6 +83,9 @@ export async function readSapItems(numbers: string[]): Promise<Map<string, OData
       const number = String(row.BillingDocument);
       found.set(number, [...(found.get(number) ?? []), row]);
     }
+    // Only whole invoices are remembered. An invoice with no lines at all is not, so it is asked again.
+    for (const number of batch) if (found.has(number)) itemsSeen.set(number, found.get(number)!);
+    if (itemsSeen.size > 20_000) itemsSeen.clear();
   });
   return found;
 }
@@ -67,7 +95,7 @@ export async function balancesFor(headers: ODataRecord[], baselines = new Map<st
   const client = () => new SapODataClient();
   const parsed = headers.map(toHeader);
   // A header that already says paid or cancelled needs no accounts lookup, which keeps the list quick.
-  const books = await createDemoSap(client, client).accountingMany(parsed.filter((header) => !headerStop(header)));
+  const books = await createDemoSap(client, client, ACCOUNTS_PARALLEL).accountingMany(parsed.filter((header) => !headerStop(header)));
   return new Map(parsed.map((header) => {
     const accounting = books.get(header.billingDocument) ?? { ok: false as const, reason: 'not read' };
     const verdict = judge(header, accounting, baselines.get(header.billingDocument));

@@ -11,7 +11,7 @@ import { assertDocumentSendAllowed } from '../messaging/guard.js';
 import { getReminderSettings } from './settings.js';
 import { todayInIndia } from './policy.js';
 import { assertRemindersOn, getAutoSettings } from './auto-settings.js';
-import { balancesFor, readInvoiceBalance, readSapHeaders, readSapItems } from './sap-balance.js';
+import { balancesFor, knownNotEligible, readInvoiceBalance, readSapHeaders, readSapItems, rememberNotEligible } from './sap-balance.js';
 import { isPaymentReminderTemplateApproved } from '../invoice-delivery/msg91-client.js';
 import { clearingLetter, paymentStateFromSap, sapFactsFromHeader } from './payment-status.js';
 
@@ -64,11 +64,17 @@ async function discoverEligiblePaymentInvoices() {
     if ((page.data?.length ?? 0)<500) break;
   }
   // Due date and balance come from SAP's accounts, not from counting days after the invoice date.
-  const headers = await readSapHeaders(candidates.map((item) => item.prior.sap_billing_document),
-    "BillingDocumentType eq 'F2' and BillingDocumentDate ge datetime'2026-10-20T00:00:00'");
+  const today = todayInIndia();
+  // Invoices already found paid, cancelled, out of range, or not due until a later day are not asked about again.
+  const toRead = candidates.map((item) => item.prior.sap_billing_document).filter((number) => !knownNotEligible(number, today));
+  const headers = await readSapHeaders(toRead, "BillingDocumentType eq 'F2' and BillingDocumentDate ge datetime'2026-10-20T00:00:00'");
   const balances = await balancesFor([...headers.values()]);
   if ([...balances.values()].some((balance) => !balance.readable)) throw new Error('SAP accounting could not be read, so the eligible list cannot be built');
-  const today = todayInIndia();
+  for (const number of toRead) {
+    const balance = balances.get(number);
+    if (!headers.has(number) || balance?.verdict.action === 'stop') rememberNotEligible(number);
+    else if (balance?.dueDate && balance.dueDate > today) rememberNotEligible(number, balance.dueDate);
+  }
   const due = candidates.flatMap(({ prior, customerNumber }) => {
     const customer = enabled.get(customerNumber)!;
     const number = prior.sap_billing_document;
