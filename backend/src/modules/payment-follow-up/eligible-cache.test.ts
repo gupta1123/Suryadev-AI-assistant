@@ -17,6 +17,7 @@ function mockBackend(t: { mock: { method: typeof import('node:test').mock.method
     if (path.includes('customer_messaging_settings')) return Response.json([]);
     if (path.includes('system_settings')) return Response.json({ settings: { payment_reminders: { dueDays: 8, firstReminderDelaySeconds: 120, repeatReminderDelaySeconds: 86400, maximumReminders: 10 }, tmt_material_controls: { version: 1, materials: {} } } });
     if (path.endsWith('/customers')) return Response.json([]);
+    if (path.includes('API_OPLACCTGDOCITEMCUBE_SRV')) return Response.json({ d: { results: [] } }); // SAP open items: none
     if (path.endsWith('/invoices')) { builds += 1; if (gate) await gate; return Response.json([]); }
     throw new Error('Unexpected request: ' + path);
   });

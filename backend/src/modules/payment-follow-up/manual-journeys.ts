@@ -5,7 +5,8 @@ import { HttpError } from '../../lib/http.js';
 import { SapInvoiceSource, SapPdfUnavailableError, combineSapDateAndTime, sapDateOnly } from '../invoice-delivery/sap-source.js';
 import { persistInvoiceRecord } from '../invoice-delivery/repository.js';
 import { listCustomerSettings } from '../messaging/repository.js';
-import { documentDateBlocker } from '../messaging/document-date-policy.js';
+import { DOCUMENT_SEND_CUTOFF, documentDateBlocker } from '../messaging/document-date-policy.js';
+import { listSapOpenInvoices } from './sap-open-invoices.js';
 import { materialItemsBlocker, readMaterialState, tmtMaterialBlocker } from '../messaging/tmt-materials.js';
 import { assertDocumentSendAllowed } from '../messaging/guard.js';
 import { getReminderSettings } from './settings.js';
@@ -45,6 +46,8 @@ async function discoverEligiblePaymentInvoices() {
   // Start from invoices this app already delivered; only those can be eligible, so SAP is asked about
   // just them instead of every invoice of every enabled customer (that took over 30 seconds).
   const candidates: Array<{prior: Prior; customerNumber: string}> = [];
+  // Invoices that already have a journey, or are already paid: never offered again.
+  const finished = new Set<string>();
   for (let offset=0; ; offset+=500) {
     if (offset>=10000) throw new Error('Existing invoice discovery exceeds its safety limit');
     const page = await client.from('invoices').select('id,sap_billing_document,customers!invoices_sold_to_customer_id_fkey(display_name,sap_customer_number),payment_follow_up_cases(id),invoice_receivables(payment_status,outstanding_amount),communication_jobs!communication_jobs_primary_invoice_id_fkey(job_type,status,messages(status))')
@@ -53,15 +56,22 @@ async function discoverEligiblePaymentInvoices() {
     for (const row of (page.data ?? []) as unknown as Prior[]) {
       const owner = Array.isArray(row.customers) ? row.customers[0] : row.customers as { sap_customer_number?: string } | null;
       const customerNumber = owner?.sap_customer_number;
-      if (!customerNumber || !enabled.has(customerNumber) || !wasDeliveredToCustomer(row.communication_jobs)) continue;
+      if (!customerNumber || !enabled.has(customerNumber)) continue;
       const cases = row.payment_follow_up_cases;
-      if (Array.isArray(cases) ? cases.length > 0 : Boolean(cases)) continue;
+      if (Array.isArray(cases) ? cases.length > 0 : Boolean(cases)) { finished.add(row.sap_billing_document); continue; }
       const balances = row.invoice_receivables as {payment_status:string;outstanding_amount:number} | {payment_status:string;outstanding_amount:number}[] | undefined;
       const balance = Array.isArray(balances) ? balances[0] : balances;
-      if (balance && (Number(balance.outstanding_amount) <= 0 || ['paid','written_off','cancelled'].includes(balance.payment_status))) continue;
+      if (balance && (Number(balance.outstanding_amount) <= 0 || ['paid','written_off','cancelled'].includes(balance.payment_status))) { finished.add(row.sap_billing_document); continue; }
       candidates.push({ prior: row, customerNumber });
     }
     if ((page.data?.length ?? 0)<500) break;
+  }
+  // Unpaid invoices of enabled customers that this app did not deliver are listed too, but held: a reminder
+  // must not refer to an invoice the customer never received here. The same cutoff date still applies.
+  const listed = new Set(candidates.map((item) => item.prior.sap_billing_document));
+  for (const open of (await listSapOpenInvoices()).invoices) {
+    if (!enabled.has(open.customerNumber) || listed.has(open.invoiceNumber) || finished.has(open.invoiceNumber) || (open.invoiceDate ?? '') < DOCUMENT_SEND_CUTOFF) continue;
+    candidates.push({ prior: { sap_billing_document: open.invoiceNumber, customers: null, payment_follow_up_cases: null, invoice_receivables: null, communication_jobs: [] }, customerNumber: open.customerNumber });
   }
   // Due date and balance come from SAP's accounts, not from counting days after the invoice date.
   const today = todayInIndia();
@@ -97,8 +107,10 @@ async function discoverEligiblePaymentInvoices() {
       invoiceDate: date, dueDate: balance.dueDate!, amount: balance.owed ?? gross, invoiceAmount: gross, currency: String(header.TransactionCurrency),
       payment: balance.verdict.payment, paymentTerms: sapFacts.paymentTerms, createdAt: sapFacts.createdAt,
       sap: sapFacts, recipient: customer.approvedPhone,
+      /** False when SAP has the invoice but this app never delivered it on WhatsApp. */
+      delivered: wasDeliveredToCustomer(prior.communication_jobs),
       /** Why no reminder should go now, or null. */
-      hold: balance.verdict.action === 'wait' ? balance.verdict.note : null,
+      hold: !wasDeliveredToCustomer(prior.communication_jobs) ? 'Not delivered on WhatsApp by this app' : balance.verdict.action === 'wait' ? balance.verdict.note : null,
       remindersOn: Boolean(reminderSwitches.customers[customerNumber]) }];
   });
   return [...new Map(eligible.map(row=>[row.invoiceNumber,row])).values()].sort((a,b) => a.dueDate.localeCompare(b.dueDate) || a.invoiceNumber.localeCompare(b.invoiceNumber));

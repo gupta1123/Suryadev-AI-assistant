@@ -513,6 +513,8 @@ export type EligiblePaymentInvoice = {
   /** Why SAP's accounts say no reminder should go now. */
   hold: string | null;
   remindersOn: boolean;
+  /** False when SAP has it but this app never delivered it on WhatsApp (shown held). */
+  delivered?: boolean;
 };
 
 export type PaymentState = 'not_paid' | 'partly_paid' | 'paid' | 'cancelled' | 'unknown' | 'unavailable';
