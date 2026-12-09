@@ -4,6 +4,7 @@ import { AppShell } from '../components/AppShell';
 import { FilterBar, FilterSelect, matchesSearch } from '../components/FilterBar';
 import { PaginationControls, usePagination } from '../components/PaginationControls';
 import { apiRequest } from '../lib/api';
+import { useSapUnpaid } from '../lib/sap-unpaid';
 import { formatCurrency, formatDateTime, toMessage } from '../lib/format';
 import { Pill } from '../components/settings/ui';
 import type { AdminUser, AppRoute, AutoReminderState, CustomerContact, CustomerSummaryRow, MessagingOverview } from '../types';
@@ -78,7 +79,20 @@ export function CustomersPage({
 
   useEffect(() => { void load(); }, [load]);
 
-  const filtered = useMemo(() => customers.filter((customer) => {
+  // The app stores payment details only once a journey exists; fill the gaps from SAP's unpaid invoices.
+  const sapUnpaid = useSapUnpaid();
+  const withSap = useMemo(() => customers.map((customer) => {
+    const items = customer.amountDue > 0 ? [] : sapUnpaid.byCustomer?.get(customer.sapCustomerNumber ?? '') ?? [];
+    if (!items.length) return customer;
+    return {
+      ...customer,
+      amountDue: items.reduce((sum, item) => sum + item.amount, 0),
+      overdueAmount: items.filter((item) => item.daysLate > 0).reduce((sum, item) => sum + item.amount, 0),
+      currency: 'INR',
+    };
+  }), [customers, sapUnpaid.byCustomer]);
+
+  const filtered = useMemo(() => withSap.filter((customer) => {
     const health = contactHealth(customer.whatsapp);
     const needs = !attention
       || (attention === 'number' && health.tone !== 'ok')
@@ -89,7 +103,7 @@ export function CustomersPage({
     const byMessaging = !messagingFilter || (messagingFilter === 'on') === (messagingState === 'on');
     const byReminders = !reminderFilter || (reminderFilter === 'on') === remindersState;
     return needs && byMessaging && byReminders && matchesSearch(search, customer.name, customer.legalName, customer.sapCustomerNumber, customer.whatsapp?.phone);
-  }), [customers, search, attention, messagingFilter, reminderFilter, messagingOn, remindersOn]);
+  }), [withSap, search, attention, messagingFilter, reminderFilter, messagingOn, remindersOn]);
   const pagination = usePagination(filtered, 'customers', `${search}|${attention}|${messagingFilter}|${reminderFilter}`);
   const filtersActive = Boolean(search || attention || messagingFilter || reminderFilter);
 

@@ -781,3 +781,15 @@ export type PaymentDemoOverview = {
   };
   invoices: PaymentDemoInvoice[];
 };
+
+export type SapUnpaidInvoice = {
+  invoiceNumber: string; customerNumber: string; customerName: string;
+  invoiceDate: string | null; dueDate: string | null; invoiceAmount: number;
+  /** Still to pay. */
+  amount: number; status: 'not_paid' | 'partly_paid'; daysLate: number;
+  /** What the customer owes overall once payments and credits are netted (negative = in credit). */
+  customerNet: number;
+  /** Customer payments received but not yet matched to any invoice. */
+  customerUnmatched: number;
+};
+export type SapUnpaidResult = { since: string; checkedAt: string; invoices: SapUnpaidInvoice[] };

@@ -30,6 +30,7 @@ import { persistControlledInvoiceResendAndEnqueue } from '../invoice-delivery/re
 import { processDeliveryQueue } from '../invoice-delivery/worker.js';
 import { paymentDetailsSchema } from './payment-details.js';
 import { getEligibleInvoiceDetails, getManagerPreview } from './invoice-details.js';
+import { listSapOpenInvoices } from './sap-open-invoices.js';
 import { autoMasterSchema, getAutoSettings, saveAutoMaster, serverCanSendReminders, setAutoCustomer } from './auto-settings.js';
 import { previewAutoStart } from './automation.js';
 import { clearEligiblePaymentCache, listEligiblePaymentInvoices, sendManualRemindersNow, sendNowSchema, startJourneySchema, startManualPaymentJourney } from './manual-journeys.js';
@@ -106,6 +107,9 @@ paymentFollowUpRouter.post(
   }),
 );
 
+paymentFollowUpRouter.get('/sap-unpaid', asyncHandler(async (_request, response) => {
+  response.json({ data: await listSapOpenInvoices() });
+}));
 paymentFollowUpRouter.get('/eligible', asyncHandler(async (_request, response) => {
   response.json({ data: await listEligiblePaymentInvoices() });
 }));

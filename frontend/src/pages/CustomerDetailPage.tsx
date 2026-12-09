@@ -6,6 +6,7 @@ import { rise, type PageTone } from '../components/statement';
 import { StatusBadge } from '../components/StatusBadge';
 import { apiRequest } from '../lib/api';
 import { billingDocumentLabel } from '../lib/billing-documents';
+import { useSapUnpaid } from '../lib/sap-unpaid';
 import { formatCurrency, formatDate, formatDateTime, toMessage } from '../lib/format';
 import { Pill } from '../components/settings/ui';
 import type { AdminUser, AppRoute, AutoReminderState, CustomerContact, CustomerDetail, MessagingOverview } from '../types';
@@ -42,6 +43,7 @@ export function CustomerDetailPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showAllDocuments, setShowAllDocuments] = useState(false);
+  const sapUnpaid = useSapUnpaid();
   const [sending, setSending] = useState<{ messaging: 'on' | 'changed' | 'off'; reminders: boolean; manager: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -73,9 +75,19 @@ export function CustomerDetailPage({
   const health = contactHealth(primary);
   const reachable = health.tone === 'ok' || health.tone === 'warn';
 
-  const unpaid = useMemo(() => (customer?.payments ?? [])
-    .filter((payment) => !payment.resolved && payment.outstandingAmount > 0)
-    .sort((a, b) => b.daysOverdue - a.daysOverdue), [customer]);
+  const unpaid = useMemo(() => {
+    const stored = (customer?.payments ?? []).filter((payment) => !payment.resolved && payment.outstandingAmount > 0);
+    const known = new Set((customer?.payments ?? []).map((payment) => payment.invoice));
+    // Invoices SAP says are unpaid but the app has no payment record for yet (e.g. reminders are off).
+    const fromSap = (sapUnpaid.byCustomer?.get(customer?.sapCustomerNumber ?? '') ?? [])
+      .filter((item) => !known.has(item.invoiceNumber))
+      .map((item) => ({
+        caseId: null, invoice: item.invoiceNumber, invoiceDate: item.invoiceDate, currency: 'INR',
+        originalAmount: item.invoiceAmount, outstandingAmount: item.amount, dueDate: item.dueDate, daysOverdue: item.daysLate,
+        agingBucket: null, paymentStatus: item.status, nextReminderAt: null, resolved: false,
+      }));
+    return [...stored, ...fromSap].sort((a, b) => b.daysOverdue - a.daysOverdue);
+  }, [customer, sapUnpaid.byCustomer]);
   const currency = unpaid[0]?.currency ?? 'INR';
   const due = unpaid.reduce((sum, payment) => sum + payment.outstandingAmount, 0);
   const late = unpaid.filter((payment) => payment.daysOverdue > 0);
@@ -97,7 +109,9 @@ export function CustomerDetailPage({
         ? { tone: 'critical', pill: `${failed.length} not delivered`, title: `${failed.length} ${failed.length === 1 ? 'document didn’t' : 'documents didn’t'} reach ${customer.name}`, detail: failed[0].failureReason ?? 'Open the document to see why.', next: 'Open the document below and try again.' }
         : late.length > 0
           ? { tone: 'late', pill: `${late.length} overdue`, title: `${formatCurrency(lateAmount, currency)} is overdue`, detail: `${formatCurrency(lateAmount, currency)} overdue on ${late.length} ${late.length === 1 ? 'invoice' : 'invoices'}. Reminders are being sent.`, next: '' }
-          : { tone: 'paid', pill: 'Up to date', title: `${customer.name} is up to date`, detail: documents.length ? 'All documents delivered. Nothing overdue.' : 'Nothing sent yet.', next: '' };
+          : sapUnpaid.loading && unpaid.length === 0
+            ? { tone: 'calm', pill: 'Checking…', title: `Checking ${customer.name}’s unpaid invoices`, detail: 'Reading the latest from SAP.', next: '' }
+            : { tone: 'paid', pill: 'Up to date', title: `${customer.name} is up to date`, detail: documents.length ? 'All documents delivered. Nothing overdue.' : 'Nothing sent yet.', next: '' };
 
   return (
     <AppShell
@@ -163,7 +177,7 @@ export function CustomerDetailPage({
                   <span>{unpaid.length ? 'Most overdue first' : ''}</span>
                 </header>
                 {unpaid.length === 0 ? (
-                  <p className="pf-list__empty"><CheckCheck size={16} aria-hidden="true" /> Nothing to pay right now.</p>
+                  <p className="pf-list__empty"><CheckCheck size={16} aria-hidden="true" /> {sapUnpaid.loading ? 'Checking SAP for unpaid invoices…' : sapUnpaid.failed ? 'Couldn’t read unpaid invoices from SAP.' : 'Nothing to pay right now.'}</p>
                 ) : (
                   <ul className="dd-list">
                     {unpaid.map((payment) => (
