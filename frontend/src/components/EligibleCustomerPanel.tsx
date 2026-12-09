@@ -62,9 +62,6 @@ export function customerAction(group: CustomerGroup): { label: string; note: str
   return { label: 'All on hold', note: '' };
 }
 
-/** Amounts in a reason vary per invoice, so they are removed to count the same reason together. */
-const reasonKey = (reason: string) => reason.replace(/₹[\d,.]+/g, 'an amount');
-
 /** Everything about one customer's eligible invoices. Read-only; starting goes through the usual confirmation. */
 export function EligibleCustomerPanel({ group, canStart, onClose, onOpenInvoice, onStart }: {
   group: CustomerGroup;
@@ -73,8 +70,6 @@ export function EligibleCustomerPanel({ group, canStart, onClose, onOpenInvoice,
   onOpenInvoice: (invoice: EligiblePaymentInvoice) => void;
   onStart: (invoices: EligiblePaymentInvoice[]) => void;
 }) {
-  const reasons = new Map<string, number>();
-  for (const item of group.invoices) if (item.hold) reasons.set(reasonKey(item.hold), (reasons.get(reasonKey(item.hold)) ?? 0) + 1);
   const late = group.daysLate;
   const ready = group.ready;
 
@@ -112,10 +107,6 @@ export function EligibleCustomerPanel({ group, canStart, onClose, onOpenInvoice,
         <div><dt>Reminders go to</dt><dd className="mono">{group.recipient ? formatPhone(group.recipient) : '—'}</dd></div>
         <div><dt>Can start now</dt><dd>{ready.length} of {group.invoices.length}</dd></div>
       </dl>
-      {reasons.size > 0 && <>
-        <p className="ep-label">Why the others can't start</p>
-        <ul className="sp-list">{[...reasons].sort((a, b) => b[1] - a[1]).map(([reason, count]) => <li key={reason}><span>{reason}</span><span className="sp-state">{count}</span></li>)}</ul>
-      </>}
       {!group.messagingOn && <p className="sp-note">Messaging is off for this customer. These invoices are shown for information only.</p>}
     </section>
 
@@ -128,7 +119,7 @@ export function EligibleCustomerPanel({ group, canStart, onClose, onOpenInvoice,
           return <button key={item.invoiceNumber} type="button" role="listitem" className="ec-row" onClick={() => onOpenInvoice(item)}>
             <span className="ec-row__main"><strong>{item.invoiceNumber}</strong>
               <small>Due {formatDate(item.dueDate)}{late !== null && late > 0 ? ` · ${late} ${late === 1 ? 'day' : 'days'} late` : ''}</small>
-              <small>{startNow ? 'Can start' : item.hold ?? 'Reminders off'}</small></span>
+              <small>{startNow ? 'Can start' : item.hold ? 'On hold' : 'Reminders off'}</small></span>
             <span className="ec-row__side"><strong>{formatCurrency(item.amount, item.currency)}</strong><PaymentPill state={item.payment} /></span>
           </button>;
         })}
