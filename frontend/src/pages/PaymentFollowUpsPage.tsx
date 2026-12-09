@@ -47,6 +47,11 @@ const AMOUNT_OPTIONS = [
   { value: 'mid', label: '₹10,000 – ₹1 lakh' },
   { value: 'high', label: 'Over ₹1 lakh' },
 ];
+const START_OPTIONS = [
+  { value: 'ready', label: 'Can start now' },
+  { value: 'held', label: 'On hold' },
+  { value: 'off', label: 'Reminders off' },
+];
 const REMINDERS_ON_OPTIONS = [
   { value: 'on', label: 'On' },
   { value: 'off', label: 'Off' },
@@ -139,6 +144,7 @@ export function PaymentFollowUpsPage({
   const [overdue, setOverdue] = useState('');
   const [amountBand, setAmountBand] = useState('');
   const [remindersFilter, setRemindersFilter] = useState('');
+  const [startFilter, setStartFilter] = useState('');
   const [sort, setSort] = useState<Sort>(DEFAULT_SORT);
   const [bucket, setBucket] = useState<Bucket>('journey');
   const sapUnpaid = useSapUnpaid();
@@ -221,13 +227,14 @@ export function PaymentFollowUpsPage({
     && overdueMatches(overdue, item.dueDate)
     && amountMatches(amountBand, item.amount)
     && (!remindersFilter || (remindersFilter === 'on') === item.remindersOn)
+    && (!startFilter || (startFilter === 'ready' ? item.remindersOn && !item.hold : startFilter === 'held' ? Boolean(item.hold) : !item.remindersOn && !item.hold))
     && matchesSearch(search, item.customerName, item.customerNumber, item.invoiceNumber)), sort, (item, key) => {
     if (key === 'customer') return item.customerName.toLowerCase();
     if (key === 'invoice') return item.invoiceNumber;
     if (key === 'amount') return item.amount;
     if (key === 'due') return timeOf(item.dueDate);
     return null;
-  }), [eligible, search, eligiblePayment, overdue, amountBand, remindersFilter, sort]);
+  }), [eligible, search, eligiblePayment, overdue, amountBand, remindersFilter, startFilter, sort]);
   const bucketCounts: Record<Bucket,number> = { journey: searched.filter((item) => !isSettled(item)).length, paid: searched.filter(isSettled).length, eligible: eligibleFiltered.length, sap: sapUnpaid.data?.invoices.length ?? 0 };
   const filtered = useMemo(() => sortRows(searched.filter((item) => inBucket(item, bucket)), sort, (item, key) => {
     if (key === 'customer') return (item.customer?.display_name ?? '').toLowerCase();
@@ -238,9 +245,9 @@ export function PaymentFollowUpsPage({
   }), [searched, bucket, sort]);
   const totalDue = filtered.reduce((sum, item) => sum + (isSettled(item) ? 0 : Number(item.receivable?.outstanding_amount ?? 0)), 0);
   const dueCurrency = filtered.find((item) => item.receivable)?.receivable?.currency ?? 'INR';
-  const filtersActive = Boolean(search || overdue || amountBand || (bucket !== 'eligible' && (reminder || paymentStatus)) || (bucket === 'eligible' && (eligiblePayment || remindersFilter)));
+  const filtersActive = Boolean(search || overdue || amountBand || (bucket !== 'eligible' && (reminder || paymentStatus)) || (bucket === 'eligible' && (eligiblePayment || remindersFilter || startFilter)));
   const pagination = usePagination(filtered, 'payment-cases', `${search}|${reminder}|${paymentStatus}|${bucket}|${overdue}|${amountBand}|${sort.key}${sort.dir}`);
-  const eligiblePagination = usePagination(eligibleFiltered, 'payment-eligible', `${search}|${eligiblePayment}|${overdue}|${amountBand}|${remindersFilter}|${sort.key}${sort.dir}`);
+  const eligiblePagination = usePagination(eligibleFiltered, 'payment-eligible', `${search}|${eligiblePayment}|${overdue}|${amountBand}|${remindersFilter}|${startFilter}|${sort.key}${sort.dir}`);
   const canStart = !eligibleError && !refreshing && Boolean(paymentConfig?.manualJourneys && paymentConfig.sendEnabled);
   const startable = (item: EligiblePaymentInvoice) => item.remindersOn && !item.hold;
   const startableShown = eligibleFiltered.filter(startable);
@@ -258,6 +265,7 @@ export function PaymentFollowUpsPage({
     setOverdue('');
     setAmountBand('');
     setRemindersFilter('');
+    setStartFilter('');
   }
 
   return (
@@ -312,6 +320,7 @@ export function PaymentFollowUpsPage({
           <FilterSelect label="Amount" value={amountBand} options={AMOUNT_OPTIONS} onChange={setAmountBand} />
           {bucket === 'eligible' && <FilterSelect label="Payment in SAP" value={eligiblePayment} options={eligiblePaymentOptions} onChange={setEligiblePayment} />}
           {bucket === 'eligible' && <FilterSelect label="Reminders" value={remindersFilter} options={REMINDERS_ON_OPTIONS} onChange={setRemindersFilter} />}
+          {bucket === 'eligible' && <FilterSelect label="Action" value={startFilter} options={START_OPTIONS} onChange={setStartFilter} />}
           {bucket !== 'eligible' && <><FilterSelect label="Reminder" value={reminder} options={reminderOptions} onChange={setReminder} />
           <FilterSelect label="Payment" value={paymentStatus} options={paymentStatusOptions} onChange={setPaymentStatus} /></>}
         </FilterBar>
@@ -336,7 +345,8 @@ export function PaymentFollowUpsPage({
               <td><strong>{item.customerName}</strong><small>{item.customerNumber}</small></td>
               <td><button className="row-link" type="button" aria-label={`Show details for invoice ${item.invoiceNumber}`} onClick={(event) => { event.stopPropagation(); setViewing(item); }}>{item.invoiceNumber}</button><small>{formatDate(item.invoiceDate)}</small></td>
               <td>{formatCurrency(item.amount,item.currency)}{item.amount < item.invoiceAmount && <small>of {formatCurrency(item.invoiceAmount,item.currency)}</small>}</td><td><PaymentPill state={item.payment} /></td><td>{formatDate(item.dueDate)}</td>
-              <td onClick={(event) => event.stopPropagation()}>{!item.remindersOn ? <><strong>Reminders off</strong><small>Turn on from Customers</small></>
+              <td onClick={(event) => event.stopPropagation()}>{item.delivered === false && item.hold ? <><strong>On hold</strong><small>{item.hold}</small></>
+                : !item.remindersOn ? <><strong>Reminders off</strong><small>Turn on from Customers</small></>
                 : item.hold ? <><strong>On hold</strong><small>{item.hold}</small></>
                 : <button className="button button--secondary" type="button" disabled={!canStart} onClick={() => setStarting([item])}>Start journey</button>}</td>
             </tr>)}</tbody>

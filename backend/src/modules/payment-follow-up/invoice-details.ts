@@ -120,7 +120,7 @@ export async function getEligibleInvoiceDetails(number: string) {
   // not in a recent list pays for a SAP call, and then it runs alongside the database reads.
   const listed = cachedEligibleRow(number);
   const [invoice, view, setting, rules, materials, switches] = await (async () => {
-    const known: SapView | null = listed ? { facts: listed.sap, dueDate: listed.dueDate, owed: listed.amount, hold: listed.hold } : null;
+    const known: SapView | null = listed?.messagingOn ? { facts: listed.sap, dueDate: listed.dueDate, owed: listed.amount, hold: listed.hold } : null;
     const invoiceRow = await readInvoice(number);
     const customer = listed?.customerNumber ?? text(many(invoiceRow.customers)[0]?.sap_customer_number);
     return Promise.all([Promise.resolve(invoiceRow), known ? Promise.resolve(known) : readSapView(number), getCustomerSetting(customer), getReminderSettings(), readMaterialState(), getAutoSettings()]);

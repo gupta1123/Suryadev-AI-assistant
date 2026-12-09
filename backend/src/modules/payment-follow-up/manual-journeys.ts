@@ -14,7 +14,7 @@ import { todayInIndia } from './policy.js';
 import { assertRemindersOn, getAutoSettings } from './auto-settings.js';
 import { balancesFor, knownNotEligible, readInvoiceBalance, readSapHeaders, readSapItems, rememberNotEligible } from './sap-balance.js';
 import { isPaymentReminderTemplateApproved } from '../invoice-delivery/msg91-client.js';
-import { clearingLetter, paymentStateFromSap, sapFactsFromHeader } from './payment-status.js';
+import { clearingLetter, paymentStateFromSap, sapFactsFromHeader, type PaymentState, type SapInvoiceFacts } from './payment-status.js';
 
 export const startJourneySchema = z.object({
   confirmedUnpaid: z.literal(true), outstandingAmount: z.number().finite().positive().multipleOf(0.01),
@@ -34,7 +34,20 @@ export function wasDeliveredToCustomer(jobs: unknown): boolean {
   });
 }
 
-async function discoverEligiblePaymentInvoices() {
+export type EligibleRow = {
+  invoiceNumber: string; customerNumber: string; customerName: string; invoiceDate: string; dueDate: string;
+  amount: number; invoiceAmount: number; currency: string; payment: PaymentState; paymentTerms: string | null; createdAt: string | null;
+  sap: SapInvoiceFacts; recipient: string;
+  /** False when SAP has the invoice but this app never delivered it on WhatsApp. */
+  delivered: boolean;
+  /** Why no reminder should go now, or null. */
+  hold: string | null;
+  remindersOn: boolean;
+  /** False for customers whose messaging is not turned on: listed for information only. */
+  messagingOn: boolean;
+};
+
+async function discoverEligiblePaymentInvoices(): Promise<EligibleRow[]> {
   const client = getSupabaseServerClient();
   const [settings, reminderSwitches, materialState, customers] = await Promise.all([
     listCustomerSettings(), getAutoSettings(), readMaterialState(),
@@ -57,9 +70,9 @@ async function discoverEligiblePaymentInvoices() {
     for (const row of (page.data ?? []) as unknown as Prior[]) {
       const owner = Array.isArray(row.customers) ? row.customers[0] : row.customers as { sap_customer_number?: string } | null;
       const customerNumber = owner?.sap_customer_number;
-      if (!customerNumber || !enabled.has(customerNumber)) continue;
       const cases = row.payment_follow_up_cases;
       if (Array.isArray(cases) ? cases.length > 0 : Boolean(cases)) { finished.add(row.sap_billing_document); continue; }
+      if (!customerNumber || !enabled.has(customerNumber)) continue;
       const balances = row.invoice_receivables as {payment_status:string;outstanding_amount:number} | {payment_status:string;outstanding_amount:number}[] | undefined;
       const balance = Array.isArray(balances) ? balances[0] : balances;
       if (balance && (Number(balance.outstanding_amount) <= 0 || ['paid','written_off','cancelled'].includes(balance.payment_status))) { finished.add(row.sap_billing_document); continue; }
@@ -70,8 +83,20 @@ async function discoverEligiblePaymentInvoices() {
   // Unpaid invoices of enabled customers that this app did not deliver are listed too, but held: a reminder
   // must not refer to an invoice the customer never received here. The same cutoff date still applies.
   const listed = new Set(candidates.map((item) => item.prior.sap_billing_document));
+  const notOn: EligibleRow[] = [];
   for (const open of (await listSapOpenInvoices()).invoices) {
-    if (!enabled.has(open.customerNumber) || listed.has(open.invoiceNumber) || finished.has(open.invoiceNumber)) continue;
+    if (listed.has(open.invoiceNumber) || finished.has(open.invoiceNumber)) continue;
+    if (!enabled.has(open.customerNumber)) {
+      // Customers whose messaging is off are listed from what SAP already told us, with no further SAP reads.
+      notOn.push({
+        invoiceNumber: open.invoiceNumber, customerNumber: open.customerNumber, customerName: open.customerName || names.get(open.customerNumber) || open.customerNumber,
+        invoiceDate: open.invoiceDate ?? '', dueDate: open.dueDate ?? '', amount: open.amount, invoiceAmount: open.invoiceAmount, currency: 'INR',
+        payment: open.status, paymentTerms: null, createdAt: null,
+        sap: { state: open.status, label: open.status === 'partly_paid' ? 'Partly paid in SAP' : 'Not paid in SAP', clearingStatus: null, paymentTerms: null, createdAt: null, documentType: null, currency: 'INR' },
+        recipient: '', delivered: false, hold: 'Messaging is not turned on for this customer', remindersOn: false, messagingOn: false,
+      });
+      continue;
+    }
     candidates.push({ prior: { sap_billing_document: open.invoiceNumber, customers: null, payment_follow_up_cases: null, invoice_receivables: null, communication_jobs: [] }, customerNumber: open.customerNumber });
   }
   // Due date and balance come from SAP's accounts, not from counting days after the invoice date.
@@ -115,15 +140,15 @@ async function discoverEligiblePaymentInvoices() {
     const gross = Number(header.TotalGrossAmount);
     return [{ invoiceNumber: number, customerNumber, customerName: name ?? names.get(customerNumber) ?? customerNumber,
       invoiceDate: date, dueDate: balance.dueDate!, amount: balance.owed ?? gross, invoiceAmount: gross, currency: String(header.TransactionCurrency),
-      payment: balance.verdict.payment, paymentTerms: sapFacts.paymentTerms, createdAt: sapFacts.createdAt,
-      sap: sapFacts, recipient: customer.approvedPhone,
+      payment: balance.verdict.payment as PaymentState, paymentTerms: sapFacts.paymentTerms, createdAt: sapFacts.createdAt,
+      sap: sapFacts, recipient: customer.approvedPhone ?? '',
       /** False when SAP has the invoice but this app never delivered it on WhatsApp. */
       delivered,
       /** Why no reminder should go now, or null. */
       hold: !delivered ? (dateHold ?? 'Not delivered on WhatsApp by this app') : balance.verdict.action === 'wait' ? balance.verdict.note : null,
-      remindersOn: Boolean(reminderSwitches.customers[customerNumber]) }];
+      remindersOn: Boolean(reminderSwitches.customers[customerNumber]), messagingOn: true }];
   });
-  return [...new Map(eligible.map(row=>[row.invoiceNumber,row])).values()].sort((a,b) => a.dueDate.localeCompare(b.dueDate) || a.invoiceNumber.localeCompare(b.invoiceNumber));
+  return [...new Map([...eligible, ...notOn].map(row=>[row.invoiceNumber,row])).values()].sort((a,b) => a.dueDate.localeCompare(b.dueDate) || a.invoiceNumber.localeCompare(b.invoiceNumber));
 }
 
 type EligibleRows = Awaited<ReturnType<typeof discoverEligiblePaymentInvoices>>;

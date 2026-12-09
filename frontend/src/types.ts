@@ -515,6 +515,8 @@ export type EligiblePaymentInvoice = {
   remindersOn: boolean;
   /** False when SAP has it but this app never delivered it on WhatsApp (shown held). */
   delivered?: boolean;
+  /** False for customers whose messaging is off: listed for information only. */
+  messagingOn?: boolean;
 };
 
 export type PaymentState = 'not_paid' | 'partly_paid' | 'paid' | 'cancelled' | 'unknown' | 'unavailable';
