@@ -1836,3 +1836,9 @@ button.ov-row:hover { background: var(--st-soft); }
 .document-type-code[data-type="G2"] { color: #15803d; background: #dcfce7; }
 .document-type-code[data-type="CBRE"] { color: #1d4ed8; background: #dbeafe; }
 .document-type-code[data-type="L2"] { color: #7e22ce; background: #f3e8ff; }
+
+/* Sortable column headers */
+.sort-head { padding: 0; display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.sort-head svg { opacity: .4; }
+.sort-head:hover svg, .sort-head--active svg { opacity: 1; }
+.sort-head--active { color: #1a1714; }

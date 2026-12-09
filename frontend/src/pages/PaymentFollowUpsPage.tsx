@@ -1,8 +1,11 @@
 import {
   AlertTriangle,
   BadgeIndianRupee,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   ChevronRight,
+  ChevronsUpDown,
   RefreshCw,
   Send,
 } from 'lucide-react';
@@ -28,6 +31,86 @@ import {
   type EligiblePaymentInvoice,
 } from '../types';
 
+const DAY_MS = 86_400_000;
+const OVERDUE_OPTIONS = [
+  { value: 'notdue', label: 'Not due yet' },
+  { value: '1-7', label: '1–7 days late' },
+  { value: '8-30', label: '8–30 days late' },
+  { value: '31-90', label: '31–90 days late' },
+  { value: '90+', label: 'Over 90 days late' },
+];
+const AMOUNT_OPTIONS = [
+  { value: 'low', label: 'Under ₹10,000' },
+  { value: 'mid', label: '₹10,000 – ₹1 lakh' },
+  { value: 'high', label: 'Over ₹1 lakh' },
+];
+const REMINDERS_ON_OPTIONS = [
+  { value: 'on', label: 'On' },
+  { value: 'off', label: 'Off' },
+];
+
+type SortKey = 'customer' | 'invoice' | 'amount' | 'due' | 'reminder';
+type Sort = { key: SortKey; dir: 'asc' | 'desc' };
+// Oldest due date first = the most overdue invoices on top.
+const DEFAULT_SORT: Sort = { key: 'due', dir: 'asc' };
+
+function daysLate(due?: string | null): number | null {
+  if (!due) return null;
+  const date = new Date(`${due.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((today.getTime() - date.getTime()) / DAY_MS);
+}
+function overdueMatches(filter: string, due?: string | null): boolean {
+  const days = daysLate(due);
+  if (!filter) return true;
+  if (days === null) return false;
+  if (filter === 'notdue') return days <= 0;
+  if (filter === '1-7') return days >= 1 && days <= 7;
+  if (filter === '8-30') return days >= 8 && days <= 30;
+  if (filter === '31-90') return days >= 31 && days <= 90;
+  return days > 90;
+}
+function amountMatches(filter: string, amount: number): boolean {
+  if (!filter) return true;
+  if (filter === 'low') return amount < 10_000;
+  if (filter === 'mid') return amount >= 10_000 && amount <= 100_000;
+  return amount > 100_000;
+}
+function caseAmount(item: PaymentFollowUpCase): number {
+  return Number(isSettled(item) ? item.receivable?.paid_amount ?? 0 : item.receivable?.outstanding_amount ?? 0);
+}
+function timeOf(value?: string | null): number | null {
+  const time = value ? new Date(value).getTime() : NaN;
+  return Number.isNaN(time) ? null : time;
+}
+function sortRows<T>(rows: T[], sort: Sort, value: (row: T, key: SortKey) => string | number | null): T[] {
+  const direction = sort.dir === 'asc' ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const left = value(a, sort.key);
+    const right = value(b, sort.key);
+    if (left === null && right === null) return 0;
+    if (left === null) return 1; // empty values stay at the bottom either way
+    if (right === null) return -1;
+    return (typeof left === 'number' && typeof right === 'number' ? left - right : String(left).localeCompare(String(right), undefined, { numeric: true })) * direction;
+  });
+}
+function nextSort(current: Sort, key: SortKey): Sort {
+  return current.key === key ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'amount' || key === 'reminder' ? 'desc' : 'asc' };
+}
+function SortHeader({ label, sortKey, sort, onSort }: { label: string; sortKey: SortKey; sort: Sort; onSort: (key: SortKey) => void }) {
+  const active = sort.key === sortKey;
+  const Icon = !active ? ChevronsUpDown : sort.dir === 'asc' ? ArrowUp : ArrowDown;
+  return (
+    <th aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button className={active ? 'sort-head sort-head--active' : 'sort-head'} type="button" onClick={() => onSort(sortKey)}>
+        {label} <Icon size={13} aria-hidden="true" />
+      </button>
+    </th>
+  );
+}
+
 export function PaymentFollowUpsPage({
   route,
   onNavigate,
@@ -50,6 +133,10 @@ export function PaymentFollowUpsPage({
   const [reminder, setReminder] = useState('');
   const [paymentStatus, setPaymentStatus] = useState('');
   const [eligiblePayment, setEligiblePayment] = useState('');
+  const [overdue, setOverdue] = useState('');
+  const [amountBand, setAmountBand] = useState('');
+  const [remindersFilter, setRemindersFilter] = useState('');
+  const [sort, setSort] = useState<Sort>(DEFAULT_SORT);
   const [bucket, setBucket] = useState<Bucket>('journey');
   const [demoOpen, setDemoOpen] = useState(false);
   const [eligible, setEligible] = useState<EligiblePaymentInvoice[]>([]);
@@ -115,24 +202,41 @@ export function PaymentFollowUpsPage({
   const searched = useMemo(() => visibleCases.filter((item) =>
     (!reminder || reminderStatus(item) === reminder)
     && (!paymentStatus || item.receivable?.payment_status === paymentStatus)
+    && overdueMatches(overdue, item.receivable?.due_date)
+    && amountMatches(amountBand, caseAmount(item))
     && matchesSearch(search, item.customer?.display_name, item.customer?.sap_customer_number, item.invoice?.sap_billing_document)),
-  [visibleCases, reminder, paymentStatus, search]);
+  [visibleCases, reminder, paymentStatus, overdue, amountBand, search]);
   const eligiblePaymentOptions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of eligible) counts.set(item.payment, (counts.get(item.payment) ?? 0) + 1);
     return (['not_paid', 'partly_paid', 'paid', 'unknown', 'cancelled'] as const).filter((state) => counts.has(state))
       .map((state) => ({ value: state, label: `${PAYMENT_SHORT[state]} (${counts.get(state)})` }));
   }, [eligible]);
-  const eligibleFiltered = useMemo(() => eligible.filter((item) =>
+  const eligibleFiltered = useMemo(() => sortRows(eligible.filter((item) =>
     (!eligiblePayment || item.payment === eligiblePayment)
-    && matchesSearch(search, item.customerName, item.customerNumber, item.invoiceNumber)), [eligible, search, eligiblePayment]);
+    && overdueMatches(overdue, item.dueDate)
+    && amountMatches(amountBand, item.amount)
+    && (!remindersFilter || (remindersFilter === 'on') === item.remindersOn)
+    && matchesSearch(search, item.customerName, item.customerNumber, item.invoiceNumber)), sort, (item, key) => {
+    if (key === 'customer') return item.customerName.toLowerCase();
+    if (key === 'invoice') return item.invoiceNumber;
+    if (key === 'amount') return item.amount;
+    if (key === 'due') return timeOf(item.dueDate);
+    return null;
+  }), [eligible, search, eligiblePayment, overdue, amountBand, remindersFilter, sort]);
   const bucketCounts: Record<Bucket,number> = { journey: searched.filter((item) => !isSettled(item)).length, paid: searched.filter(isSettled).length, eligible: eligibleFiltered.length };
-  const filtered = useMemo(() => searched.filter((item) => inBucket(item, bucket)), [searched, bucket]);
+  const filtered = useMemo(() => sortRows(searched.filter((item) => inBucket(item, bucket)), sort, (item, key) => {
+    if (key === 'customer') return (item.customer?.display_name ?? '').toLowerCase();
+    if (key === 'invoice') return item.invoice?.sap_billing_document ?? null;
+    if (key === 'amount') return caseAmount(item);
+    if (key === 'due') return timeOf(item.receivable?.due_date);
+    return timeOf(item.last_reminder_at);
+  }), [searched, bucket, sort]);
   const totalDue = filtered.reduce((sum, item) => sum + (isSettled(item) ? 0 : Number(item.receivable?.outstanding_amount ?? 0)), 0);
   const dueCurrency = filtered.find((item) => item.receivable)?.receivable?.currency ?? 'INR';
-  const filtersActive = Boolean(search || reminder || paymentStatus || (bucket === 'eligible' && eligiblePayment));
-  const pagination = usePagination(filtered, 'payment-cases', `${search}|${reminder}|${paymentStatus}|${bucket}`);
-  const eligiblePagination = usePagination(eligibleFiltered, 'payment-eligible', `${search}|${eligiblePayment}`);
+  const filtersActive = Boolean(search || overdue || amountBand || (bucket !== 'eligible' && (reminder || paymentStatus)) || (bucket === 'eligible' && (eligiblePayment || remindersFilter)));
+  const pagination = usePagination(filtered, 'payment-cases', `${search}|${reminder}|${paymentStatus}|${bucket}|${overdue}|${amountBand}|${sort.key}${sort.dir}`);
+  const eligiblePagination = usePagination(eligibleFiltered, 'payment-eligible', `${search}|${eligiblePayment}|${overdue}|${amountBand}|${remindersFilter}|${sort.key}${sort.dir}`);
   const canStart = !eligibleError && !refreshing && Boolean(paymentConfig?.manualJourneys && paymentConfig.sendEnabled);
   const startable = (item: EligiblePaymentInvoice) => item.remindersOn && !item.hold;
   const startableShown = eligibleFiltered.filter(startable);
@@ -147,6 +251,9 @@ export function PaymentFollowUpsPage({
     setReminder('');
     setPaymentStatus('');
     setEligiblePayment('');
+    setOverdue('');
+    setAmountBand('');
+    setRemindersFilter('');
   }
 
   return (
@@ -196,7 +303,10 @@ export function PaymentFollowUpsPage({
           active={filtersActive}
           onClear={clearFilters}
         >
+          <FilterSelect label="Overdue" value={overdue} options={OVERDUE_OPTIONS} onChange={setOverdue} />
+          <FilterSelect label="Amount" value={amountBand} options={AMOUNT_OPTIONS} onChange={setAmountBand} />
           {bucket === 'eligible' && <FilterSelect label="Payment in SAP" value={eligiblePayment} options={eligiblePaymentOptions} onChange={setEligiblePayment} />}
+          {bucket === 'eligible' && <FilterSelect label="Reminders" value={remindersFilter} options={REMINDERS_ON_OPTIONS} onChange={setRemindersFilter} />}
           {bucket !== 'eligible' && <><FilterSelect label="Reminder" value={reminder} options={reminderOptions} onChange={setReminder} />
           <FilterSelect label="Payment" value={paymentStatus} options={paymentStatusOptions} onChange={setPaymentStatus} /></>}
         </FilterBar>
@@ -214,7 +324,7 @@ export function PaymentFollowUpsPage({
               <th className="select-cell"><input type="checkbox" aria-label="Select all invoices that can start" disabled={!canStart || startableShown.length === 0}
                 checked={startableShown.length > 0 && startableShown.every((item) => pickedInvoices.has(item.invoiceNumber))}
                 onChange={(event) => setPickedInvoices(event.target.checked ? new Set(startableShown.map((item) => item.invoiceNumber)) : new Set())} /></th>
-              <th>Customer</th><th>Invoice</th><th>Still owed</th><th>Payment in SAP</th><th>Due date</th><th>Action</th></tr></thead>
+              <SortHeader label="Customer" sortKey="customer" sort={sort} onSort={(key) => setSort((current) => nextSort(current, key))} /><SortHeader label="Invoice" sortKey="invoice" sort={sort} onSort={(key) => setSort((current) => nextSort(current, key))} /><SortHeader label="Still owed" sortKey="amount" sort={sort} onSort={(key) => setSort((current) => nextSort(current, key))} /><th>Payment in SAP</th><SortHeader label="Due date" sortKey="due" sort={sort} onSort={(key) => setSort((current) => nextSort(current, key))} /><th>Action</th></tr></thead>
             <tbody>{eligiblePagination.pageRows.map((item) => <tr key={item.invoiceNumber} className="row-clickable" onClick={() => setViewing(item)}>
               <td className="select-cell" onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`Select invoice ${item.invoiceNumber}`} disabled={!canStart || !startable(item)}
                 checked={startable(item) && pickedInvoices.has(item.invoiceNumber)} onChange={() => setPickedInvoices((current) => toggle(current, item.invoiceNumber))} /></td>
@@ -241,7 +351,7 @@ export function PaymentFollowUpsPage({
                 <button className="button button--primary" type="button" disabled={!paymentConfig?.manualJourneys || !paymentConfig.sendEnabled} onClick={() => setSendingNow(chosenCases)}><Send size={15} aria-hidden="true" /> Send {chosenCases.length} now</button>
               </div>
             </div>}
-            <PaymentCasesTable cases={pagination.pageRows} onOpen={(caseId) => onNavigate(`/payments/${caseId}`)}
+            <PaymentCasesTable cases={pagination.pageRows} sort={sort} onSort={(key) => setSort((current) => nextSort(current, key))} onOpen={(caseId) => onNavigate(`/payments/${caseId}`)}
               selection={bucket === 'journey' ? {
                 picked: pickedCases, canPick: sendable,
                 onToggle: (id) => setPickedCases((current) => toggle(current, id)),
@@ -484,10 +594,14 @@ type CaseSelection = {
 
 function PaymentCasesTable({
   cases,
+  sort,
+  onSort,
   onOpen,
   selection,
 }: {
   cases: PaymentFollowUpCase[];
+  sort: Sort;
+  onSort: (key: SortKey) => void;
   onOpen: (caseId: number) => void;
   selection?: CaseSelection | undefined;
 }) {
@@ -505,7 +619,7 @@ function PaymentCasesTable({
       <table>
         <thead><tr>
           {selection && <th className="select-cell"><input type="checkbox" aria-label="Select all journeys that can send now" checked={selection.allPicked} onChange={(event) => selection.onToggleAll(event.target.checked)} /></th>}
-          <th>Customer</th><th>Invoice</th><th>Payment</th><th>Due date</th><th>Journey</th><th>Last reminder</th><th aria-label="Open" /></tr></thead>
+          <SortHeader label="Customer" sortKey="customer" sort={sort} onSort={onSort} /><SortHeader label="Invoice" sortKey="invoice" sort={sort} onSort={onSort} /><SortHeader label="Payment" sortKey="amount" sort={sort} onSort={onSort} /><SortHeader label="Due date" sortKey="due" sort={sort} onSort={onSort} /><th>Journey</th><SortHeader label="Last reminder" sortKey="reminder" sort={sort} onSort={onSort} /><th aria-label="Open" /></tr></thead>
         <tbody>
           {cases.map((paymentCase) => {
             const status = reminderStatus(paymentCase);
