@@ -772,7 +772,7 @@ function SapUnpaidList({ result, loading, failed }: { result: SapUnpaidResult | 
   if (failed || !result) return <div className="alert alert--error" role="alert">Unpaid invoices could not be read from SAP. Try Refresh in a moment.</div>;
   return (
     <>
-      <p className="list-summary"><strong>{formatCurrency(total, 'INR')}</strong> still unpaid across {rows.length} invoices from {customers} customers · read from SAP{' '}{formatRelative(result.checkedAt)} · for viewing only</p>
+      <p className="list-summary"><strong>{formatCurrency(total, 'INR')}</strong> still unpaid across {rows.length} invoices from {customers} customers · due invoices with enabled products · read from SAP{' '}{formatRelative(result.checkedAt)} · for viewing only</p>
       <FilterBar
         search={search}
         searchPlaceholder="Search customer or invoice"
@@ -780,7 +780,7 @@ function SapUnpaidList({ result, loading, failed }: { result: SapUnpaidResult | 
         active={active}
         onClear={() => { setSearch(''); setOverdue(''); setAmountBand(''); setStatus(''); }}
       >
-        <FilterSelect label="Overdue" value={overdue} options={OVERDUE_OPTIONS} onChange={setOverdue} />
+        <FilterSelect label="Overdue" value={overdue} options={OVERDUE_OPTIONS.filter((option) => option.value !== 'notdue')} onChange={setOverdue} />
         <FilterSelect label="Amount" value={amountBand} options={AMOUNT_OPTIONS} onChange={setAmountBand} />
         <FilterSelect label="Status" value={status} options={[{ value: 'not_paid', label: 'Not paid' }, { value: 'partly_paid', label: 'Partly paid' }]} onChange={setStatus} />
       </FilterBar>
@@ -804,7 +804,7 @@ function SapUnpaidList({ result, loading, failed }: { result: SapUnpaidResult | 
                   <td><span className="invoice-number">{item.invoiceNumber}</span><small>{formatDate(item.invoiceDate)}</small></td>
                   <td>{formatCurrency(item.amount, 'INR')}{item.amount < item.invoiceAmount && <small>of {formatCurrency(item.invoiceAmount, 'INR')}</small>}</td>
                   <td><PaymentPill state={item.status} /></td>
-                  <td>{formatDate(item.dueDate)}<small className={item.daysLate > 0 ? 'text-danger' : ''}>{item.daysLate > 0 ? `${item.daysLate} ${item.daysLate === 1 ? 'day' : 'days'} late` : 'Not due yet'}</small></td>
+                  <td>{formatDate(item.dueDate)}<small className={item.daysLate > 0 ? 'text-danger' : ''}>{item.daysLate > 0 ? `${item.daysLate} ${item.daysLate === 1 ? 'day' : 'days'} late` : 'Due today'}</small></td>
                   <td>
                     {item.customerNet > 0 ? <strong>Owes {formatCurrency(item.customerNet, 'INR')}</strong> : <strong>In credit {formatCurrency(Math.abs(item.customerNet), 'INR')}</strong>}
                     {item.customerUnmatched > 0 && <small>{formatCurrency(item.customerUnmatched, 'INR')} payment not matched</small>}

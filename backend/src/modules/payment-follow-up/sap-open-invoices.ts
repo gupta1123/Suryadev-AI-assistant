@@ -1,8 +1,10 @@
-// Every invoice SAP's accounts still show as unpaid or partly paid, for ALL customers. Read-only and display-only:
+// Every invoice SAP's accounts still show as unpaid or partly paid and already due, with all products enabled, for ALL customers. Read-only and display-only:
 // it does not depend on messaging being on, and nothing here can send a message or start a journey.
 import { SapODataClient, type ODataRecord } from '../invoice-delivery/sap-client.js';
 import { sapDay } from '../payment-demo/sap.js';
+import { materialItemsBlocker, readMaterialState } from '../messaging/tmt-materials.js';
 import { todayInIndia } from './policy.js';
+import { readSapItems } from './sap-balance.js';
 
 /** The accounts start in 2025; nothing earlier is open. This is a display start, not the sending cutoff. */
 export const OPEN_INVOICES_SINCE = '2025-01-01';
@@ -131,7 +133,12 @@ export async function listSapOpenInvoices(): Promise<{ since: string; checkedAt:
         const today = todayInIndia();
         const lines: ODataRecord[] = [];
         await readOpenLines(new SapODataClient(), OPEN_INVOICES_SINCE, addDays(today, 366), lines);
-        const rows = buildOpenInvoices(lines, today);
+        // Same rules as the eligible list: only invoices already due, and only if every product on them is enabled.
+        const due = buildOpenInvoices(lines, today).filter((row) => row.dueDate !== null && row.dueDate <= today);
+        const [items, materialState] = await Promise.all([readSapItems(due.map((row) => row.invoiceNumber)), readMaterialState()]);
+        const rows = due.filter((row) => !materialItemsBlocker((items.get(row.invoiceNumber) ?? []).map((line) => ({
+          itemNumber: String(line.BillingDocumentItem), productId: String(line.Material ?? ''), rawData: line,
+        })), materialState));
         cache = { rows, at: Date.now() };
         return rows;
       })().finally(() => { inFlight = null; });
