@@ -2,29 +2,23 @@ import {
   AlertTriangle,
   BadgeIndianRupee,
   CheckCircle2,
+  ChevronRight,
   Copy,
   FileText,
   Info,
   LifeBuoy,
-  Lock,
-  LogOut,
   OctagonAlert,
+  Send,
+  Server,
   type LucideIcon,
 } from 'lucide-react';
-import { formatDuration, reminderSummary } from './duration';
-import {
-  billingState,
-  customerCounts,
-  paymentState,
-  STATE_PILL,
-  type AutomationState,
-  type Issue,
-  type TabId,
-} from './health';
-import { Card, Pill, Skeleton } from './ui';
+import { useEffect, useState } from 'react';
+import { apiRequest } from '../../lib/api';
+import { billingState, customerCounts, paymentState, STATE_PILL, type Issue, type TabId } from './health';
+import { Pill, Skeleton, type Tone } from './ui';
 import { formatPhone, formatRelative } from '../../lib/format';
 import type {
-  AdminUser,
+  AutoReminderState,
   BillingDocumentTemplateReadiness,
   DeliveryConfig,
   HelpRequestAlertSettings,
@@ -32,6 +26,19 @@ import type {
   PaymentFollowUpConfig,
   SapPollingStatus,
 } from '../../types';
+
+type Row = {
+  key: string;
+  icon: LucideIcon;
+  name: string;
+  detail: string;
+  tone: Tone;
+  label: string;
+  tab?: TabId;
+};
+
+// Problems first, then things that are working, then things that are simply off.
+const ORDER: Record<Tone, number> = { bad: 0, warn: 1, test: 2, ok: 3, off: 4 };
 
 export function OverviewTab({
   config,
@@ -43,9 +50,6 @@ export function OverviewTab({
   messaging,
   issues,
   onGo,
-  user,
-  onLogout,
-  loggingOut,
 }: {
   config: DeliveryConfig | null;
   paymentConfig: PaymentFollowUpConfig | null;
@@ -56,10 +60,14 @@ export function OverviewTab({
   messaging: MessagingOverview | null;
   issues: Issue[];
   onGo: (tab: TabId) => void;
-  user: AdminUser;
-  onLogout: () => Promise<void>;
-  loggingOut: boolean;
 }) {
+  const [auto, setAuto] = useState<AutoReminderState | null>(null);
+  useEffect(() => {
+    let current = true;
+    apiRequest<AutoReminderState>('/payment-follow-up/auto').then((value) => { if (current) setAuto(value); }).catch(() => undefined);
+    return () => { current = false; };
+  }, []);
+
   if (!config) return <Skeleton rows={4} />;
 
   const liveSap = config.invoiceSource === 'sap';
@@ -71,20 +79,18 @@ export function OverviewTab({
   const hero = {
     ok: {
       icon: CheckCircle2,
-      title: testMode ? 'Ready — running in test mode' : 'Everything is running',
-      text: testMode
-        ? 'Messages only go to the customers and phone numbers approved for testing. Nobody else can receive them.'
-        : 'New invoices and memos are sent to the customers you’ve turned on.',
+      title: testMode ? 'Ready, in test mode' : 'Everything is working',
+      text: testMode ? 'Messages go only to approved test numbers.' : `Invoices and memos go to ${counts.enabled} ${counts.enabled === 1 ? 'customer' : 'customers'}.`,
     },
     warn: {
       icon: AlertTriangle,
-      title: attention.length === 1 ? 'One thing needs your attention' : `${attention.length} things need your attention`,
-      text: 'Sending still works where it can, but fix the items below to get everything running.',
+      title: attention.length === 1 ? '1 thing needs you' : `${attention.length} things need you`,
+      text: 'Sending works where it can. Fix these to finish.',
     },
     bad: {
       icon: OctagonAlert,
-      title: 'Something needs fixing',
-      text: 'Part of the system isn’t working. Start with the items below.',
+      title: attention.length === 1 ? '1 thing is broken' : `${attention.length} things need fixing`,
+      text: 'Start at the top of the list below.',
     },
   }[worst];
   const HeroIcon = hero.icon;
@@ -92,6 +98,51 @@ export function OverviewTab({
   const approved = templates?.templates.filter((item) => item.approved).length ?? 0;
   const totalFormats = templates?.templates.length ?? config.billingDocumentTypes.length;
   const pollFailed = polling?.last_status === 'failed';
+
+  const reminderCustomers = auto?.customers.length ?? 0;
+  const paymentServer = paymentState(paymentConfig);
+  const reminderRow: Row = (() => {
+    if (!paymentConfig) return { key: 'pay', icon: BadgeIndianRupee, name: 'Payment reminders', detail: 'Loading…', tone: 'off', label: '—', tab: 'reminders' };
+    if (paymentServer === 'off' || paymentServer === 'paused') {
+      return { key: 'pay', icon: BadgeIndianRupee, name: 'Payment reminders', detail: 'Switched off on the server', tone: paymentServer === 'paused' ? 'warn' : 'off', label: STATE_PILL[paymentServer].label, tab: 'reminders' };
+    }
+    if (!auto) return { key: 'pay', icon: BadgeIndianRupee, name: 'Payment reminders', detail: 'Loading…', tone: 'off', label: '—', tab: 'reminders' };
+    if (reminderCustomers === 0) return { key: 'pay', icon: BadgeIndianRupee, name: 'Payment reminders', detail: 'Off for every customer', tone: 'off', label: 'Off', tab: 'customers' };
+    return {
+      key: 'pay', icon: BadgeIndianRupee, name: 'Payment reminders',
+      detail: `${reminderCustomers} ${reminderCustomers === 1 ? 'customer' : 'customers'} on · ${auto.enabled ? 'starts by itself' : 'you start each one'}`,
+      tone: paymentServer === 'test' ? 'test' : 'ok', label: paymentServer === 'test' ? 'Test mode' : 'On', tab: 'reminders',
+    };
+  })();
+
+  const withManager = (messaging?.customers ?? []).filter((item) => item.status === 'enabled' && item.managerCopy?.recipient).length;
+  const billing = STATE_PILL[billingState(config)];
+
+  const unsorted: Row[] = [
+    { key: 'billing', icon: FileText, name: 'Invoices and memos', detail: liveSap ? (messaging ? `${counts.enabled} of ${counts.available} customers on` : 'Loading…') : 'Test documents only', tone: billing.tone, label: billing.label, tab: 'customers' },
+    reminderRow,
+    {
+      key: 'sap', icon: Server, name: 'SAP check',
+      detail: liveSap ? (pollFailed ? 'The last check failed' : polling ? `${formatRelative(polling.last_completed_at)} · ${polling.records_processed} found` : 'Not checked yet') : 'Not using live SAP',
+      tone: !liveSap ? 'off' : pollFailed ? 'bad' : 'ok', label: !liveSap ? 'Test data' : pollFailed ? 'Failed' : 'On', tab: 'connections',
+    },
+    {
+      key: 'formats', icon: Send, name: 'Message formats',
+      detail: templates ? `${approved} of ${totalFormats} approved by WhatsApp` : checkingTemplates ? 'Checking…' : '—',
+      tone: !templates ? 'off' : templates.allApproved ? 'ok' : 'warn', label: !templates ? '—' : templates.allApproved ? 'Approved' : `${totalFormats - approved} waiting`, tab: 'connections',
+    },
+    {
+      key: 'replies', icon: LifeBuoy, name: 'Customer replies',
+      detail: config.msg91WebhookConfigured ? (helpAlert?.recipient ? `“Need Help” alerts go to ${formatPhone(helpAlert.recipient)}` : '“Need Help” taps show in Needs attention') : 'Not connected yet',
+      tone: config.msg91WebhookConfigured ? 'ok' : 'off', label: config.msg91WebhookConfigured ? 'On' : 'Off',
+    },
+    {
+      key: 'managers', icon: Copy, name: 'Manager copies',
+      detail: config.marketingCopy?.enabled ? `${withManager} of ${counts.enabled} customers get a copy` : 'Switched off on the server',
+      tone: config.marketingCopy?.enabled ? 'ok' : 'off', label: config.marketingCopy?.enabled ? 'On' : 'Off', tab: 'customers',
+    },
+  ];
+  const rows = [...unsorted].sort((a, b) => ORDER[a.tone] - ORDER[b.tone]);
 
   return (
     <div className="st-stack">
@@ -104,168 +155,45 @@ export function OverviewTab({
       </section>
 
       {issues.length > 0 && (
-        <Card title="To do" description="Things that are stopping or slowing down sending.">
-          <ul className="st-issues">
-            {issues.map((issue) => (
-              <li key={issue.id} className={`st-issue st-issue--${issue.tone}`}>
-                <span className="st-issue__icon" aria-hidden="true">
-                  {issue.tone === 'info' ? <Info size={16} /> : <AlertTriangle size={16} />}
-                </span>
-                <div>
-                  <strong>{issue.title}</strong>
-                  <p>{issue.detail}</p>
-                </div>
-                <button className="button button--secondary st-sm" type="button" onClick={() => onGo(issue.tab)}>{issue.action}</button>
-              </li>
-            ))}
-          </ul>
-        </Card>
+        <ul className="ov-todo">
+          {issues.map((issue) => (
+            <li key={issue.id} className={`ov-todo__item ov-todo__item--${issue.tone}`}>
+              <span className="ov-todo__icon" aria-hidden="true">
+                {issue.tone === 'info' ? <Info size={16} /> : <AlertTriangle size={16} />}
+              </span>
+              <div>
+                <strong>{issue.title}</strong>
+                <p>{issue.detail}</p>
+              </div>
+              <button className="button button--secondary st-sm" type="button" onClick={() => onGo(issue.tab)}>{issue.action}</button>
+            </li>
+          ))}
+        </ul>
       )}
 
-      <div className="st-tiles">
-        <Tile
-          label="Customers turned on"
-          value={messaging ? String(counts.enabled) : '—'}
-          note={messaging ? `of ${counts.available} you can message` : 'Loading…'}
-          onClick={() => onGo('customers')}
-        />
-        <Tile
-          label="Message formats"
-          value={templates ? `${approved} of ${totalFormats}` : checkingTemplates ? 'Checking…' : '—'}
-          note="approved by WhatsApp"
-          tone={templates && !templates.allApproved ? 'warn' : undefined}
-          onClick={() => onGo('connections')}
-        />
-        <Tile
-          label="Last SAP check"
-          value={liveSap ? formatRelative(polling?.last_completed_at) : 'Test data'}
-          note={liveSap
-            ? pollFailed ? 'The check failed' : polling ? `${polling.records_processed} ${polling.records_processed === 1 ? 'document' : 'documents'} found` : 'Not checked yet'
-            : 'Not using live SAP'}
-          tone={pollFailed ? 'bad' : undefined}
-          onClick={() => onGo('connections')}
-        />
-        <Tile
-          label="Payment reminders"
-          value={paymentConfig ? `Up to ${paymentConfig.maximumTestReminders}` : '—'}
-          note={paymentConfig ? `first after ${formatDuration(paymentConfig.firstReminderDelaySeconds)}` : 'Loading…'}
-          onClick={() => onGo('reminders')}
-        />
-      </div>
-
-      <Card
-        title="What’s automated"
-        description="What goes out on WhatsApp without anyone pressing a button."
-        flush
-      >
-        <ul className="st-auto">
-          <AutomationRow
-            icon={FileText}
-            name="Invoices and memos"
-            detail={liveSap ? 'Sent as soon as SAP creates them, to customers you’ve turned on.' : 'Only test documents are sent right now.'}
-            state={billingState(config)}
-            actionLabel="Choose customers"
-            onAction={() => onGo('customers')}
-          />
-          <AutomationRow
-            icon={BadgeIndianRupee}
-            name="Payment reminders"
-            detail={paymentConfig
-              ? paymentConfig.manualJourneys
-                ? `SAP due date reached → eligible. After Start journey: first reminder in ${formatDuration(paymentConfig.firstReminderDelaySeconds)}, then every ${formatDuration(paymentConfig.repeatReminderDelaySeconds)}, up to ${paymentConfig.maximumTestReminders}.`
-                : reminderSummary(paymentConfig.firstReminderDelaySeconds, paymentConfig.repeatReminderDelaySeconds, paymentConfig.maximumTestReminders)
-              : 'Sent after an invoice goes out.'}
-            state={paymentState(paymentConfig)}
-            actionLabel="Change timing"
-            onAction={() => onGo('reminders')}
-          />
-          <AutomationRow
-            icon={LifeBuoy}
-            name="Customer replies"
-            detail={config.msg91WebhookConfigured
-              ? helpAlert?.recipient
-                ? `When a customer taps “Need Help”, ${formatPhone(helpAlert.recipient)} is alerted and it appears in Needs attention.`
-                : 'When a customer taps “Need Help”, it appears in Needs attention.'
-              : 'Replies aren’t reaching the app yet — your technical admin needs to finish the WhatsApp connection.'}
-            state={config.msg91WebhookConfigured ? 'live' : 'off'}
-          />
-          <AutomationRow
-            icon={Copy}
-            name="Marketing manager copies"
-            detail="Each customer’s marketing manager gets a copy of what that customer receives."
-            state={config.marketingCopy?.enabled ? 'live' : 'off'}
-            actionLabel="Choose managers"
-            onAction={() => onGo('customers')}
-          />
+      <section>
+        <h3 className="ov-label">What’s running</h3>
+        <ul className="ov-list">
+          {rows.map((row) => {
+            const Icon = row.icon;
+            const body = (
+              <>
+                <span className="ov-row__icon"><Icon size={17} aria-hidden="true" /></span>
+                <span className="ov-row__text"><strong>{row.name}</strong><small>{row.detail}</small></span>
+                <Pill tone={row.tone}>{row.label}</Pill>
+                {row.tab && <ChevronRight size={16} className="ov-row__go" aria-hidden="true" />}
+              </>
+            );
+            return (
+              <li key={row.key}>
+                {row.tab
+                  ? <button type="button" className="ov-row" onClick={() => onGo(row.tab as TabId)}>{body}</button>
+                  : <div className="ov-row ov-row--static">{body}</div>}
+              </li>
+            );
+          })}
         </ul>
-        <p className="st-foot-note">
-          <Lock size={13} aria-hidden="true" /> The On/Off switches for these are controlled by your technical admin on the server.
-        </p>
-      </Card>
-
-      <Card title="Your account">
-        <div className="st-account">
-          <span className="account-avatar" aria-hidden="true">AD</span>
-          <div>
-            <strong>{user.displayName}</strong>
-            <small>Signed in as @{user.username}</small>
-          </div>
-          <button className="button button--secondary" type="button" disabled={loggingOut} onClick={() => void onLogout()}>
-            <LogOut size={15} aria-hidden="true" /> {loggingOut ? 'Signing out…' : 'Sign out'}
-          </button>
-        </div>
-      </Card>
+      </section>
     </div>
-  );
-}
-
-function Tile({
-  label,
-  value,
-  note,
-  tone,
-  onClick,
-}: {
-  label: string;
-  value: string;
-  note: string;
-  tone?: 'warn' | 'bad' | undefined;
-  onClick: () => void;
-}) {
-  return (
-    <button type="button" className={`st-tile${tone ? ` st-tile--${tone}` : ''}`} onClick={onClick}>
-      <span className="st-tile__label">{label}</span>
-      <strong>{value}</strong>
-      <span className="st-tile__note">{note}</span>
-    </button>
-  );
-}
-
-function AutomationRow({
-  icon: Icon,
-  name,
-  detail,
-  state,
-  actionLabel,
-  onAction,
-}: {
-  icon: LucideIcon;
-  name: string;
-  detail: string;
-  state: AutomationState;
-  actionLabel?: string;
-  onAction?: () => void;
-}) {
-  const pill = STATE_PILL[state];
-  return (
-    <li className="st-auto__row">
-      <span className="st-auto__icon"><Icon size={18} aria-hidden="true" /></span>
-      <div className="st-auto__text">
-        <strong>{name}</strong>
-        <p>{detail}</p>
-        {actionLabel && onAction && <button type="button" className="st-link" onClick={onAction}>{actionLabel} →</button>}
-      </div>
-      <Pill tone={pill.tone}>{pill.label}</Pill>
-    </li>
   );
 }

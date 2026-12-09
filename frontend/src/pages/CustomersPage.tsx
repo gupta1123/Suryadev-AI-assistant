@@ -5,7 +5,8 @@ import { FilterBar, FilterSelect, matchesSearch } from '../components/FilterBar'
 import { PaginationControls, usePagination } from '../components/PaginationControls';
 import { apiRequest } from '../lib/api';
 import { formatCurrency, formatDateTime, toMessage } from '../lib/format';
-import type { AdminUser, AppRoute, CustomerContact, CustomerSummaryRow } from '../types';
+import { Pill } from '../components/settings/ui';
+import type { AdminUser, AppRoute, AutoReminderState, CustomerContact, CustomerSummaryRow, MessagingOverview } from '../types';
 
 export type ContactHealth = { tone: 'ok' | 'warn' | 'bad' | 'none'; label: string };
 
@@ -17,6 +18,8 @@ export function contactHealth(contact: CustomerContact | null): ContactHealth {
   if (!contact.isActive) return { tone: 'warn', label: 'Inactive' };
   return { tone: 'ok', label: 'Ready' };
 }
+
+const ON_OFF = [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }];
 
 const ATTENTION_OPTIONS = [
   { value: 'number', label: 'Number problem' },
@@ -43,11 +46,27 @@ export function CustomersPage({
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [attention, setAttention] = useState('');
+  const [messagingFilter, setMessagingFilter] = useState('');
+  const [reminderFilter, setReminderFilter] = useState('');
+  const [messagingOn, setMessagingOn] = useState<Map<string, 'on' | 'changed'>>(new Map());
+  const [remindersOn, setRemindersOn] = useState<Set<string>>(new Set());
 
   const load = useCallback(async (silent = false) => {
     if (silent) setRefreshing(true);
     try {
-      setCustomers(await apiRequest<CustomerSummaryRow[]>('/customers'));
+      const [rows, messaging, auto] = await Promise.all([
+        apiRequest<CustomerSummaryRow[]>('/customers'),
+        apiRequest<MessagingOverview>('/messaging/overview').catch(() => null),
+        apiRequest<AutoReminderState>('/payment-follow-up/auto').catch(() => null),
+      ]);
+      setCustomers(rows);
+      const states = new Map<string, 'on' | 'changed'>();
+      for (const item of messaging?.customers ?? []) {
+        if (item.status === 'enabled') states.set(item.customerNumber, 'on');
+        else if (item.status === 'phone_changed') states.set(item.customerNumber, 'changed');
+      }
+      setMessagingOn(states);
+      setRemindersOn(new Set(auto?.customers ?? []));
       setError('');
     } catch (loadError) {
       setError(toMessage(loadError));
@@ -65,10 +84,14 @@ export function CustomersPage({
       || (attention === 'number' && health.tone !== 'ok')
       || (attention === 'failed' && customer.failedDocuments > 0)
       || (attention === 'overdue' && customer.overdueAmount > 0);
-    return needs && matchesSearch(search, customer.name, customer.legalName, customer.sapCustomerNumber, customer.whatsapp?.phone);
-  }), [customers, search, attention]);
-  const pagination = usePagination(filtered, 'customers', `${search}|${attention}`);
-  const filtersActive = Boolean(search || attention);
+    const messagingState = messagingOn.get(customer.sapCustomerNumber ?? '');
+    const remindersState = messagingState === 'on' && remindersOn.has(customer.sapCustomerNumber ?? '');
+    const byMessaging = !messagingFilter || (messagingFilter === 'on') === (messagingState === 'on');
+    const byReminders = !reminderFilter || (reminderFilter === 'on') === remindersState;
+    return needs && byMessaging && byReminders && matchesSearch(search, customer.name, customer.legalName, customer.sapCustomerNumber, customer.whatsapp?.phone);
+  }), [customers, search, attention, messagingFilter, reminderFilter, messagingOn, remindersOn]);
+  const pagination = usePagination(filtered, 'customers', `${search}|${attention}|${messagingFilter}|${reminderFilter}`);
+  const filtersActive = Boolean(search || attention || messagingFilter || reminderFilter);
 
   return (
     <AppShell
@@ -92,8 +115,10 @@ export function CustomersPage({
           searchPlaceholder="Search by name, customer code or phone"
           onSearchChange={setSearch}
           active={filtersActive}
-          onClear={() => { setSearch(''); setAttention(''); }}
+          onClear={() => { setSearch(''); setAttention(''); setMessagingFilter(''); setReminderFilter(''); }}
         >
+          <FilterSelect label="Invoices & memos" value={messagingFilter} options={ON_OFF} onChange={setMessagingFilter} />
+          <FilterSelect label="Payment reminders" value={reminderFilter} options={ON_OFF} onChange={setReminderFilter} />
           <FilterSelect label="Show" value={attention} options={ATTENTION_OPTIONS} onChange={setAttention} />
         </FilterBar>
 
@@ -108,7 +133,7 @@ export function CustomersPage({
             <div className="table-scroll">
               <table className="customers-table">
                 <thead>
-                  <tr><th>Customer</th><th>WhatsApp</th><th>Documents</th><th>Amount due</th><th>Last sent</th><th><span className="sr-only">Open</span></th></tr>
+                  <tr><th>Customer</th><th>WhatsApp</th><th>Invoices &amp; memos</th><th>Payment reminders</th><th>Documents</th><th>Amount due</th><th>Last sent</th><th><span className="sr-only">Open</span></th></tr>
                 </thead>
                 <tbody>
                   {pagination.pageRows.map((customer) => {
@@ -122,6 +147,12 @@ export function CustomersPage({
                         <td>
                           <span className="mono">{customer.whatsapp?.phone ?? '—'}</span>
                           <small><span className={`health health--${health.tone}`}>{health.label}</span></small>
+                        </td>
+                        <td>{messagingCell(messagingOn.get(customer.sapCustomerNumber ?? ''))}</td>
+                        <td>
+                          {messagingOn.get(customer.sapCustomerNumber ?? '') === 'on'
+                            ? <Pill tone={remindersOn.has(customer.sapCustomerNumber ?? '') ? 'ok' : 'off'}>{remindersOn.has(customer.sapCustomerNumber ?? '') ? 'On' : 'Off'}</Pill>
+                            : <span className="st-muted">—</span>}
                         </td>
                         <td>
                           {customer.documentsSent}
@@ -158,4 +189,10 @@ export function CustomersPage({
       </section>
     </AppShell>
   );
+}
+
+function messagingCell(state: 'on' | 'changed' | undefined) {
+  if (state === 'on') return <Pill tone="ok">On</Pill>;
+  if (state === 'changed') return <Pill tone="warn">Number changed</Pill>;
+  return <Pill tone="off">Off</Pill>;
 }

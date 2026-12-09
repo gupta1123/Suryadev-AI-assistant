@@ -1,10 +1,9 @@
-import { RefreshCw } from 'lucide-react';
+import { FileText, MessageCircle, RefreshCw, Server, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { apiRequest } from '../../lib/api';
 import { formatDate, formatDateTime, formatRelative, toMessage } from '../../lib/format';
 import type { BillingDocumentTemplateReadiness, DeliveryConfig, MessagingOverview, SapPollingStatus } from '../../types';
-import { Card, LiveNote, Pill, Skeleton, type Tone } from './ui';
-import { formatDuration } from './duration';
+import { LiveNote, Pill, Skeleton, type Tone } from './ui';
 
 export function ConnectionsTab({
   config,
@@ -29,19 +28,17 @@ export function ConnectionsTab({
 
   const liveSap = config.invoiceSource === 'sap';
   const failed = polling?.last_status === 'failed';
-  const interval = config.sapPollIntervalMs ? formatDuration(config.sapPollIntervalMs / 1000) : null;
   const next = polling?.last_completed_at && config.sapPollIntervalMs
     ? new Date(new Date(polling.last_completed_at).getTime() + config.sapPollIntervalMs).toISOString()
     : null;
   const hostApproved = messaging?.sapHostApproved ?? config.sapHostApproved;
-  const sapHost = messaging?.sapHost ?? config.sapHost;
-
+  
   async function checkNow() {
     setChecking(true);
     setResult(null);
     try {
       await apiRequest('/invoice-delivery/poll-now', { method: 'POST' });
-      setResult({ tone: 'ok', text: 'SAP was checked. Eligible new documents are handled according to the existing sending approvals.' });
+      setResult({ tone: 'ok', text: 'SAP was checked.' });
       await onRefresh();
     } catch (failure) {
       setResult({ tone: 'bad', text: toMessage(failure) });
@@ -53,24 +50,29 @@ export function ConnectionsTab({
   const sapTone: Tone = !liveSap ? 'off' : failed ? 'bad' : config.sapPollingReady ? 'ok' : 'warn';
   const sapLabel = !liveSap ? 'Using test data' : failed ? 'Last check failed' : config.sapPollingReady ? 'Connected' : 'Not ready';
 
+  const formats = config.billingDocumentTypes;
+  const approvedCount = formats.filter((format) => templates?.templates.find((item) => item.type === format.type)?.approved).length;
+  const formatsUnknown = checkingTemplates || !templates;
+  const formatsTone: Tone = formatsUnknown ? 'off' : approvedCount === formats.length ? 'ok' : 'warn';
+  const formatsLabel = formatsUnknown ? (checkingTemplates ? 'Checking…' : 'Unknown') : approvedCount === formats.length ? 'All approved' : `${approvedCount} of ${formats.length} approved`;
+
+  const waTone: Tone = !config.msg91Configured ? 'bad' : !config.sendEnabled ? 'warn' : 'ok';
+  const waLabel = !config.msg91Configured ? 'Not connected' : !config.sendEnabled ? 'Sending off' : 'Working';
+
   return (
-    <div className="st-stack">
-      <Card
+    <div className="cn-grid">
+      <ConnCard
+        icon={Server}
+        big
         title="SAP"
-        action={liveSap && (
-          <button className="button button--secondary" type="button" disabled={checking || !config.sapPollingReady} onClick={() => void checkNow()}>
-            <RefreshCw size={15} className={checking ? 'spin' : ''} aria-hidden="true" /> {checking ? 'Checking…' : 'Check SAP now'}
+        tone={sapTone}
+        status={sapLabel}
+        footer={liveSap && (
+          <button className="button button--secondary st-sm" type="button" disabled={checking || !config.sapPollingReady} onClick={() => void checkNow()}>
+            <RefreshCw size={13} className={checking ? 'spin' : ''} aria-hidden="true" /> {checking ? 'Checking…' : 'Check now'}
           </button>
         )}
       >
-        <div className="st-statusline">
-          <Pill tone={sapTone}>{sapLabel}</Pill>
-          <span>
-            {liveSap
-              ? `Looks for new documents${interval ? ` every ${interval}` : ''}.`
-              : 'Live SAP is switched off, so only test documents are used. Your technical admin can turn it on.'}
-          </span>
-        </div>
         {result && <LiveNote tone={result.tone}>{result.text}</LiveNote>}
         {failed && polling?.last_error && (
           <div className="st-errorbox" role="alert">
@@ -78,84 +80,71 @@ export function ConnectionsTab({
             <p className="mono">{polling.last_error}</p>
           </div>
         )}
-        <dl className="st-facts">
-          <Fact label="Last check" value={liveSap ? formatRelative(polling?.last_completed_at) : '—'} title={formatDateTime(polling?.last_completed_at)} />
-          <Fact label="Next check" value={liveSap ? formatRelative(next) : '—'} title={formatDateTime(next)} />
-          <Fact label="Documents found last time" value={liveSap && polling ? String(polling.records_processed) : '—'} />
-          <Fact label="Looking at documents from" value={config.sapPollStartDate ? formatDate(config.sapPollStartDate) : '—'} />
-          <Fact label="Customers allowed by the server" value={String(config.sapAllowedCustomers.length)} />
-          <Fact
-            label="SAP system"
-            value={sapHost || 'Not set'}
-            mono
-            badge={liveSap && hostApproved !== undefined ? <Pill tone={hostApproved ? 'ok' : 'bad'}>{hostApproved ? 'Verified' : 'Not verified'}</Pill> : undefined}
-          />
-        </dl>
-      </Card>
+        <div className="cn-hero">
+          <span>Last check</span>
+          <strong title={formatDateTime(polling?.last_completed_at)}>{liveSap ? formatRelative(polling?.last_completed_at) : '—'}</strong>
+          <small>{liveSap && polling ? `${polling.records_processed} ${polling.records_processed === 1 ? 'document' : 'documents'} found` : 'Not using live SAP'}</small>
+        </div>
+        <div className="cn-pairs">
+          <div><span>Next check</span><strong title={formatDateTime(next)}>{liveSap ? formatRelative(next) : '—'}</strong></div>
+          <div><span>Reading documents from</span><strong>{config.sapPollStartDate ? formatDate(config.sapPollStartDate) : '—'}</strong></div>
+          <div><span>System</span><strong className={hostApproved === false ? 'cn-bad' : undefined}>{liveSap && hostApproved !== undefined ? (hostApproved ? 'Verified' : 'Not verified') : '—'}</strong></div>
+        </div>
+      </ConnCard>
 
-      <Card title="WhatsApp">
-        <ul className="st-checklist">
-          <CheckRow label="Connection" detail="Your WhatsApp sender is linked." tone={config.msg91Configured ? 'ok' : 'bad'} text={config.msg91Configured ? 'Connected' : 'Not connected'} />
-          <CheckRow label="Sending" detail="Whether messages are actually sent, or only prepared." tone={!config.msg91Configured ? 'off' : config.sendEnabled ? 'ok' : 'warn'} text={config.sendEnabled ? 'On' : 'Off'} />
-          <CheckRow
-            label="Delivery updates"
-            detail="How the app learns that a message was delivered or read."
-            tone={config.msg91WebhookConfigured ? 'ok' : config.msg91StatusPollingEnabled ? 'warn' : 'off'}
-            text={config.msg91WebhookConfigured ? 'Live' : config.msg91StatusPollingEnabled ? 'Checked regularly' : 'Off'}
-          />
-          <CheckRow label="Customer replies" detail="“Received” and “Need Help” taps from customers." tone={config.msg91WebhookConfigured ? 'ok' : 'off'} text={config.msg91WebhookConfigured ? 'Coming through' : 'Not connected'} />
-          <CheckRow label="Database" detail="Where documents and their history are stored." tone={config.supabaseServiceConfigured ? 'ok' : 'bad'} text={config.supabaseServiceConfigured ? 'Connected' : 'Not connected'} />
-        </ul>
-      </Card>
+      <ConnCard icon={MessageCircle} title="WhatsApp" tone={waTone} status={waLabel}>
+        <Row label="Connection" value={config.msg91Configured ? 'Connected' : 'Not connected'} tone={config.msg91Configured ? 'ok' : 'bad'} />
+        <Row label="Sending" value={config.sendEnabled ? 'On' : 'Off'} tone={!config.msg91Configured ? 'off' : config.sendEnabled ? 'ok' : 'warn'} />
+        <Row label="Customer replies" value={config.msg91WebhookConfigured ? 'Coming through' : 'Not connected'} tone={config.msg91WebhookConfigured ? 'ok' : 'off'} />
+      </ConnCard>
 
-      <Card
+      <ConnCard
+        icon={FileText}
         title="Message formats"
-        action={(
+        tone={formatsTone}
+        status={formatsLabel}
+        footer={(
           <button className="button button--secondary st-sm" type="button" disabled={checkingTemplates} onClick={() => void onCheckTemplates()}>
-            <RefreshCw size={14} className={checkingTemplates ? 'spin' : ''} aria-hidden="true" /> Check again
+            <RefreshCw size={13} className={checkingTemplates ? 'spin' : ''} aria-hidden="true" /> Check again
           </button>
         )}
       >
-        <ul className="st-checklist">
-          {config.billingDocumentTypes.map((documentType) => {
-            const approved = templates?.templates.find((item) => item.type === documentType.type)?.approved;
-            const unknown = checkingTemplates || !templates;
-            return (
-              <li key={documentType.type} className="st-checklist__row">
-                <span className="document-type-code">{documentType.type}</span>
-                <div className="st-checklist__text">
-                  <strong>{documentType.label}</strong>
-                  <small className="mono">{documentType.templateName}</small>
-                </div>
-                <Pill tone={unknown ? 'off' : approved ? 'ok' : 'warn'}>
-                  {unknown ? (checkingTemplates ? 'Checking…' : 'Unknown') : approved ? 'Approved' : 'Waiting for approval'}
-                </Pill>
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
+        {formats.map((format) => {
+          const approved = templates?.templates.find((item) => item.type === format.type)?.approved;
+          return (
+            <Row
+              key={format.type}
+              label={<><span className="document-type-code">{format.type}</span> {format.label}</>}
+              value={formatsUnknown ? '—' : approved ? 'Approved' : 'Waiting'}
+              tone={formatsUnknown ? undefined : approved ? 'ok' : 'warn'}
+            />
+          );
+        })}
+      </ConnCard>
     </div>
   );
 }
 
-function Fact({ label, value, title, mono = false, badge }: { label: string; value: string; title?: string; mono?: boolean; badge?: ReactNode }) {
+/** One connection: icon, name, an overall status, a few facts, and one action pinned to the bottom. */
+function ConnCard({ icon: Icon, title, status, tone, big = false, footer, children }: { icon: LucideIcon; title: string; status: string; tone: Tone; big?: boolean; footer?: ReactNode; children: ReactNode }) {
   return (
-    <div>
-      <dt>{label}</dt>
-      <dd className={mono ? 'mono' : undefined} title={title && title !== '—' ? title : undefined}>{value}{badge}</dd>
-    </div>
+    <section className={`cn-card${big ? ' cn-card--big' : ''}`}>
+      <header className="cn-card__head">
+        <span className="cn-card__icon"><Icon size={18} aria-hidden="true" /></span>
+        <h2>{title}</h2>
+        <Pill tone={tone}>{status}</Pill>
+      </header>
+      <div className="cn-card__body">{children}</div>
+      {footer && <footer className="cn-card__foot">{footer}</footer>}
+    </section>
   );
 }
 
-function CheckRow({ label, detail, tone, text }: { label: string; detail: string; tone: Tone; text: string }) {
+function Row({ label, value, tone, title }: { label: ReactNode; value: string; tone?: Tone | undefined; title?: string }) {
   return (
-    <li className="st-checklist__row">
-      <div className="st-checklist__text">
-        <strong>{label}</strong>
-        <small>{detail}</small>
-      </div>
-      <Pill tone={tone}>{text}</Pill>
-    </li>
+    <div className="cn-row">
+      <span className="cn-row__label">{label}</span>
+      <span className={`cn-row__value${tone ? ` cn-row__value--${tone}` : ''}`} title={title && title !== '—' ? title : undefined}>{value}</span>
+    </div>
   );
 }

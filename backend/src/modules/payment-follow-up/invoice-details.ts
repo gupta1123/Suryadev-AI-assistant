@@ -21,6 +21,7 @@ export type CheckState = 'pass' | 'fail' | 'warn' | 'unknown';
 type Row = Record<string, unknown>;
 const many = (value: unknown): Row[] => (Array.isArray(value) ? value : value ? [value] : []) as Row[];
 const text = (value: unknown): string => (value === null || value === undefined ? '' : String(value).trim());
+const digitsOf = (value: unknown): string | null => text(value).replace(/\D/g, '') || null;
 const last4 = (value: unknown): string | null => { const digits = text(value).replace(/\D/g, ''); return digits.length >= 4 ? digits.slice(-4) : null; };
 
 export type InvoiceLine = { number: string; productId: string; description: string | null; quantity: number | null; unit: string | null; amount: number | null; batches: string[] };
@@ -119,7 +120,7 @@ export async function getEligibleInvoiceDetails(number: string) {
   const delivery = {
     delivered, status: message ? text(message.status) || null : null,
     sentAt: text(message?.sent_at) || null, deliveredAt: text(message?.delivered_at) || null, readAt: text(message?.read_at) || null,
-    toLast4: last4(meta.actual_recipient), attempts: deliveryJobs.length,
+    toLast4: last4(meta.actual_recipient), to: digitsOf(meta.actual_recipient), attempts: deliveryJobs.length,
   };
 
   const payment = sapFacts
@@ -154,7 +155,7 @@ export async function getEligibleInvoiceDetails(number: string) {
     payment, delivery, items,
     reminders: {
       firstDelaySeconds: rules.firstReminderDelaySeconds, repeatDelaySeconds: rules.repeatReminderDelaySeconds,
-      maximum: rules.maximumReminders, toLast4: last4(setting?.approvedPhone),
+      maximum: rules.maximumReminders, toLast4: last4(setting?.approvedPhone), to: digitsOf(setting?.approvedPhone),
     },
     checks,
   };
@@ -166,16 +167,16 @@ export type EligibleInvoiceDetails = Awaited<ReturnType<typeof getEligibleInvoic
 // shows everything else first. A display copy is kept for a minute per customer; real sends never use it.
 const MANAGER_PREVIEW_MS = 60_000;
 const managerPreviews = new Map<string, { at: number; value: ManagerPreview }>();
-export type ManagerPreview = { enabled: boolean; last4: string[]; reason: string | null };
+export type ManagerPreview = { enabled: boolean; last4: string[]; numbers: string[]; reason: string | null };
 
 export async function getManagerPreview(number: string): Promise<ManagerPreview> {
-  if (!env.MSG91_MARKETING_COPY_ENABLED) return { enabled: false, last4: [], reason: 'Manager copies are switched off' };
+  if (!env.MSG91_MARKETING_COPY_ENABLED) return { enabled: false, last4: [], numbers: [], reason: 'Manager copies are switched off' };
   const customerNumber = cachedEligibleRow(number)?.customerNumber
     ?? text(many((await readInvoice(number)).customers)[0]?.sap_customer_number);
   const cached = managerPreviews.get(customerNumber);
   if (cached && Date.now() - cached.at < MANAGER_PREVIEW_MS) return cached.value;
   const result = await resolveManagerCopyRecipients(customerNumber).catch(() => ({ recipients: [] as string[], reason: 'Could not read the managers from SAP right now' }));
-  const value: ManagerPreview = { enabled: true, last4: result.recipients.map(last4).filter((digits): digits is string => Boolean(digits)), reason: result.reason ?? null };
+  const value: ManagerPreview = { enabled: true, last4: result.recipients.map(last4).filter((digits): digits is string => Boolean(digits)), numbers: result.recipients.map(digitsOf).filter((digits): digits is string => Boolean(digits)), reason: result.reason ?? null };
   // A failed lookup is not remembered, so the next click tries again.
   if (!value.reason || !/could not read|unavailable/i.test(value.reason)) managerPreviews.set(customerNumber, { at: Date.now(), value });
   return value;

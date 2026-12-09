@@ -9,6 +9,7 @@ export function FilterBar({
   onSearchChange,
   active,
   onClear,
+  trailing,
   children,
 }: {
   search: string;
@@ -16,6 +17,8 @@ export function FilterBar({
   onSearchChange: (value: string) => void;
   active: boolean;
   onClear: () => void;
+  /** Pushed to the right end of the bar. */
+  trailing?: ReactNode;
   children?: ReactNode;
 }) {
   return (
@@ -31,6 +34,7 @@ export function FilterBar({
           <X size={13} aria-hidden="true" /> Clear
         </button>
       )}
+      {trailing && <div className="filter-trailing">{trailing}</div>}
     </div>
   );
 }

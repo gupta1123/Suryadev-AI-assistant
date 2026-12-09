@@ -164,9 +164,6 @@ export function SettingsPage({
               messaging={messaging}
               issues={issues}
               onGo={openTab}
-              user={user}
-              onLogout={onLogout}
-              loggingOut={loggingOut}
             />
           )}
           {activeTab === 'customers' && (

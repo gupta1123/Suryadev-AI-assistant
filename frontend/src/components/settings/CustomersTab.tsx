@@ -2,7 +2,7 @@ import { Info, RefreshCw, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import { formatPhone, formatRelative, toMessage } from '../../lib/format';
-import type { MessagingOverview, SapMasterDirectory } from '../../types';
+import type { AutoReminderState, MessagingOverview, SapMasterDirectory } from '../../types';
 import { FilterBar, FilterSelect, matchesSearch } from '../FilterBar';
 import { PaginationControls, usePagination } from '../PaginationControls';
 import { buildCustomerRows, managerSummary, STATUS_PILL, type CustomerRow, type CustomerStatus } from './customer-rows';
@@ -18,11 +18,6 @@ const CHIP_LABEL: Record<Chip, string> = {
   off: 'Off',
   locked: 'Not available',
 };
-
-function matchesManagerFilter(filter: string, kind: ReturnType<typeof managerSummary>['kind']): boolean {
-  if (kind === 'na') return false;
-  return filter === 'none' ? kind === 'none' : kind !== 'none';
-}
 
 function inChip(chip: Chip, status: CustomerStatus): boolean {
   if (chip === 'available') return status !== 'locked' && status !== 'nophone';
@@ -45,8 +40,9 @@ export function CustomersTab({
   const [refreshing, setRefreshing] = useState(false);
   const [chip, setChip] = useState<Chip>('available');
   const [search, setSearch] = useState('');
-  const [numberFilter, setNumberFilter] = useState('');
-  const [managerFilter, setManagerFilter] = useState('');
+  const [messagingFilter, setMessagingFilter] = useState('');
+  const [reminderFilter, setReminderFilter] = useState('');
+  const [reminderCustomers, setReminderCustomers] = useState<Set<string>>(new Set());
   const [panel, setPanel] = useState<{ number: string; view: PanelView } | null>(null);
 
   const load = useCallback(async (refresh = false) => {
@@ -61,7 +57,15 @@ export function CustomersTab({
       setRefreshing(false);
     }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  const loadReminders = useCallback(async () => {
+    try {
+      const state = await apiRequest<AutoReminderState>('/payment-follow-up/auto');
+      setReminderCustomers(new Set(state.customers));
+    } catch {
+      // The column just shows a dash if this can't be read.
+    }
+  }, []);
+  useEffect(() => { void load(); void loadReminders(); }, [load, loadReminders]);
 
   const rows = useMemo(() => buildCustomerRows(directory?.items ?? [], messaging), [directory, messaging]);
   const counts = useMemo(() => {
@@ -77,13 +81,13 @@ export function CustomersTab({
     && matchesSearch(search, row.name, row.number, row.phone, row.messaging?.setting?.managerName,
       row.messaging?.managerCopy?.recipient,
       ...(row.sap?.salesAssignments.flatMap((area) => [area.salesGroup, area.salesOffice, area.marketingManagerPhone]) ?? []))
-    && (!numberFilter || (numberFilter === 'missing' ? !row.phone : Boolean(row.phone)))
-    && (!managerFilter || matchesManagerFilter(managerFilter, managerSummary(row).kind)),
-  ), [rows, chip, search, numberFilter, managerFilter]);
+    && (!messagingFilter || (messagingFilter === 'on') === (row.status === 'enabled'))
+    && (!reminderFilter || (reminderFilter === 'on') === (row.status === 'enabled' && reminderCustomers.has(row.number))),
+  ), [rows, chip, search, messagingFilter, reminderFilter, reminderCustomers]);
 
-  const pagination = usePagination(visible, 'settings-customers', `${chip}|${search}|${numberFilter}|${managerFilter}`);
+  const pagination = usePagination(visible, 'settings-customers', `${chip}|${search}|${messagingFilter}|${reminderFilter}`);
   const panelRow = panel ? rows.find((row) => row.number === panel.number) : undefined;
-  const reloadAll = useCallback(async () => { await onReload(); }, [onReload]);
+  const reloadAll = useCallback(async () => { await Promise.all([onReload(), loadReminders()]); }, [onReload, loadReminders]);
   const open = (row: CustomerRow, view: PanelView) => setPanel({ number: row.number, view });
 
   const chips = (['available', 'enabled', 'review', 'off', 'locked'] as Chip[])
@@ -92,30 +96,6 @@ export function CustomersTab({
 
   return (
     <div className="st-stack">
-      <div className="st-intro">
-        <div>
-          <h2>Who receives messages</h2>
-          <p>
-            Turn customers on to start sending them invoices and memos on WhatsApp.
-            {directory && ` Customer list last read from SAP ${formatRelative(directory.checkedAt)}.`}
-          </p>
-        </div>
-        <button type="button" className="button button--secondary" disabled={refreshing} onClick={() => void load(true).then(reloadAll)}>
-          <RefreshCw size={15} className={refreshing ? 'spin' : ''} aria-hidden="true" /> {refreshing ? 'Reading SAP…' : 'Refresh from SAP'}
-        </button>
-      </div>
-
-      <details className="st-how">
-        <summary><Info size={15} aria-hidden="true" /> How turning a customer on works</summary>
-        <ul className="st-bullets">
-          <li>Turning a customer on approves their current SAP phone number. Only documents created after that are sent.</li>
-          <li>If SAP later shows a different number, sending to that customer pauses until you approve the new one.</li>
-          <li>Being in this list doesn’t mean the number is on WhatsApp.</li>
-          <li>New SAP customers start Off. In dashboard approval mode, review their details and turn on only the customers you authorise.</li>
-          <li>No WhatsApp messages are sent about documents dated before 20 October 2026, including reminders, manager copies and document-linked help alerts.</li>
-        </ul>
-      </details>
-
       {messagingError && <div className="alert alert--error" role="alert">Customer controls couldn’t be loaded: {messagingError}</div>}
       {messaging?.approvalBlocker && <div className="alert alert--error" role="alert">New-customer approval is unavailable: {messaging.approvalBlocker}</div>}
       {directoryError && (
@@ -125,7 +105,7 @@ export function CustomersTab({
       )}
       {directory && !directory.managerMappingAvailable && (
         <div className="alert alert--info" role="status">
-          SAP’s marketing manager list couldn’t be read. SAP-routed manager copies will not use a manual fallback. Your SAP administrator can check access to <span className="mono">YY1_SALESGROUP_CDS</span>, then refresh.
+          SAP’s marketing manager list couldn’t be read, so no manager copies are sent. Ask your SAP administrator to check access, then refresh.
         </div>
       )}
 
@@ -148,15 +128,23 @@ export function CustomersTab({
           search={search}
           searchPlaceholder="Search by name, code or number"
           onSearchChange={setSearch}
-          active={Boolean(search || numberFilter || managerFilter)}
-          onClear={() => { setSearch(''); setNumberFilter(''); setManagerFilter(''); }}
+          active={Boolean(search || messagingFilter || reminderFilter)}
+          onClear={() => { setSearch(''); setMessagingFilter(''); setReminderFilter(''); }}
+          trailing={(
+            <>
+              {directory && <span className="st-muted st-asof">Read from SAP {formatRelative(directory.checkedAt)}</span>}
+              <button type="button" className="button button--secondary st-sm" disabled={refreshing} onClick={() => void load(true).then(reloadAll)}>
+                <RefreshCw size={13} className={refreshing ? 'spin' : ''} aria-hidden="true" /> {refreshing ? 'Reading SAP…' : 'Refresh'}
+              </button>
+            </>
+          )}
         >
-          <FilterSelect label="Number" value={numberFilter} options={[{ value: 'has', label: 'Has a number' }, { value: 'missing', label: 'Missing' }]} onChange={setNumberFilter} />
-          <FilterSelect label="Manager copy" value={managerFilter} options={[{ value: 'has', label: 'Has a copy' }, { value: 'none', label: 'No copy' }]} onChange={setManagerFilter} />
+          <FilterSelect label="Invoices & memos" value={messagingFilter} options={[{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} onChange={setMessagingFilter} />
+          <FilterSelect label="Payment reminders" value={reminderFilter} options={[{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} onChange={setReminderFilter} />
         </FilterBar>
 
         {chip === 'locked' && (
-          <p className="st-callout"><Info size={15} aria-hidden="true" /> These customers can’t be turned on yet: SAP has no phone number for them, or approval isn’t available. Add the number in SAP, then refresh.</p>
+          <p className="st-callout"><Info size={15} aria-hidden="true" /> Can’t be turned on yet: no number in SAP.</p>
         )}
 
         {showSkeleton ? <Skeleton rows={5} /> : !visible.length ? (
@@ -168,11 +156,11 @@ export function CustomersTab({
         ) : (
           <>
             <div className="st-cust-head" aria-hidden="true">
-              <span>Customer</span><span>WhatsApp number</span><span>Messaging</span><span>Manager copy</span><span />
+              <span>Customer</span><span>WhatsApp number</span><span>Invoices &amp; memos</span><span>Payment reminders</span><span>Manager copy</span><span />
             </div>
             <ul className="st-cust-list">
               {pagination.pageRows.map((row) => (
-                <CustomerListRow key={row.number} row={row} onOpen={open} />
+                <CustomerListRow key={row.number} row={row} reminders={reminderCustomers.has(row.number)} onOpen={open} />
               ))}
             </ul>
             <PaginationControls
@@ -196,7 +184,7 @@ export function CustomersTab({
   );
 }
 
-function CustomerListRow({ row, onOpen }: { row: CustomerRow; onOpen: (row: CustomerRow, view: PanelView) => void }) {
+function CustomerListRow({ row, reminders, onOpen }: { row: CustomerRow; reminders: boolean; onOpen: (row: CustomerRow, view: PanelView) => void }) {
   const pill = STATUS_PILL[row.status];
   const manager = managerSummary(row);
   const initials = row.name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]?.toUpperCase()).join('') || '#';
@@ -212,7 +200,10 @@ function CustomerListRow({ row, onOpen }: { row: CustomerRow; onOpen: (row: Cust
       <div className="st-cust__cell" data-label="WhatsApp number">
         {row.phone ? <span className="mono">{formatPhone(row.phone)}</span> : <span className="st-muted">Not in SAP</span>}
       </div>
-      <div className="st-cust__cell" data-label="Messaging"><Pill tone={pill.tone}>{pill.label}</Pill></div>
+      <div className="st-cust__cell" data-label="Invoices & memos"><Pill tone={pill.tone}>{pill.label}</Pill></div>
+      <div className="st-cust__cell" data-label="Payment reminders">
+        {row.status === 'enabled' ? <Pill tone={reminders ? 'ok' : 'off'}>{reminders ? 'On' : 'Off'}</Pill> : <span className="st-muted">—</span>}
+      </div>
       <div className="st-cust__cell" data-label="Manager copy">
         {manager.kind === 'na' ? <span className="st-muted">—</span> : (
           <>

@@ -7,7 +7,8 @@ import { StatusBadge } from '../components/StatusBadge';
 import { apiRequest } from '../lib/api';
 import { billingDocumentLabel } from '../lib/billing-documents';
 import { formatCurrency, formatDate, formatDateTime, toMessage } from '../lib/format';
-import type { AdminUser, AppRoute, CustomerContact, CustomerDetail } from '../types';
+import { Pill } from '../components/settings/ui';
+import type { AdminUser, AppRoute, AutoReminderState, CustomerContact, CustomerDetail, MessagingOverview } from '../types';
 import { contactHealth } from './CustomersPage';
 
 const DOCUMENTS_PREVIEW = 8;
@@ -41,10 +42,22 @@ export function CustomerDetailPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showAllDocuments, setShowAllDocuments] = useState(false);
+  const [sending, setSending] = useState<{ messaging: 'on' | 'changed' | 'off'; reminders: boolean; manager: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setCustomer(await apiRequest<CustomerDetail>(`/customers/${customerId}`));
+      const detail = await apiRequest<CustomerDetail>(`/customers/${customerId}`);
+      setCustomer(detail);
+      const [messaging, auto] = await Promise.all([
+        apiRequest<MessagingOverview>('/messaging/overview').catch(() => null),
+        apiRequest<AutoReminderState>('/payment-follow-up/auto').catch(() => null),
+      ]);
+      const mine = messaging?.customers.find((item) => item.customerNumber === detail.sapCustomerNumber);
+      setSending(messaging ? {
+        messaging: mine?.status === 'enabled' ? 'on' : mine?.status === 'phone_changed' ? 'changed' : 'off',
+        reminders: Boolean(detail.sapCustomerNumber && auto?.customers.includes(detail.sapCustomerNumber)),
+        manager: mine?.managerCopy?.recipient ? 'Gets a copy' : 'No copy',
+      } : null);
       setError('');
     } catch (loadError) {
       setError(toMessage(loadError));
@@ -158,7 +171,7 @@ export function CustomerDetailPage({
                         <button type="button" disabled={!payment.caseId} onClick={() => payment.caseId && onNavigate(`/payments/${payment.caseId}`)}>
                           <span className="pf-list__main">
                             <strong>Invoice {payment.invoice}</strong>
-                            <small>Due {formatDate(payment.dueDate)}{payment.nextReminderAt ? ` · next reminder ${formatDateTime(payment.nextReminderAt)}` : ''}</small>
+                            <small>Due {formatDate(payment.dueDate)}{payment.nextReminderAt ? ` · next reminder ${formatDateTime(payment.nextReminderAt)}` : payment.caseId ? ' · reminders running' : sending && !sending.reminders ? ' · reminders off' : ' · not started'}</small>
                           </span>
                           <span className="pf-list__end">
                             <strong>{formatCurrency(payment.outstandingAmount, payment.currency)}</strong>
@@ -230,6 +243,17 @@ export function CustomerDetailPage({
                     );
                   })}
                 </ul>
+              )}
+              {sending && (
+                <>
+                  <p className="pf-kicker cd-kicker">Sending</p>
+                  <ul className="cd-sending">
+                    <li><span>Invoices &amp; memos</span><Pill tone={sending.messaging === 'on' ? 'ok' : sending.messaging === 'changed' ? 'warn' : 'off'}>{sending.messaging === 'on' ? 'On' : sending.messaging === 'changed' ? 'Number changed' : 'Off'}</Pill></li>
+                    <li><span>Payment reminders</span>{sending.messaging === 'on' ? <Pill tone={sending.reminders ? 'ok' : 'off'}>{sending.reminders ? 'On' : 'Off'}</Pill> : <span className="st-muted">—</span>}</li>
+                    <li><span>Manager copy</span><span className="st-muted">{sending.manager}</span></li>
+                  </ul>
+                  <button className="pf-link" type="button" onClick={() => onNavigate('/settings#customers')}>Change in Settings →</button>
+                </>
               )}
               <details className="ds-tech pf-tech">
                 <summary>Technical details</summary>

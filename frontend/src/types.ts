@@ -526,16 +526,16 @@ export type AutoPreview = {
   skipped: Array<{ invoiceNumber: string; invoiceDate: string; amount: number; currency: string; reason: string }>;
 };
 
-export type EligibleManagers = { enabled: boolean; last4: string[]; reason: string | null };
+export type EligibleManagers = { enabled: boolean; last4: string[]; numbers: string[]; reason: string | null };
 
 export type EligibleInvoiceDetails = {
   invoiceNumber: string; customerName: string; customerNumber: string;
   invoiceDate: string; createdAt: string | null; amount: number; owed: number | null; currency: string;
   dueDate: string | null; daysPastDue: number | null; hold: string | null; remindersOn: boolean;
   payment: { state: PaymentState; label: string; clearingStatus: string | null; paymentTerms: string | null };
-  delivery: { delivered: boolean; status: string | null; sentAt: string | null; deliveredAt: string | null; readAt: string | null; toLast4: string | null; attempts: number };
+  delivery: { delivered: boolean; status: string | null; sentAt: string | null; deliveredAt: string | null; readAt: string | null; toLast4: string | null; to: string | null; attempts: number };
   items: Array<{ number: string; productId: string; description: string | null; quantity: number | null; unit: string | null; amount: number | null; batches: string[]; enabled: boolean }>;
-  reminders: { firstDelaySeconds: number; repeatDelaySeconds: number; maximum: number; toLast4: string | null };
+  reminders: { firstDelaySeconds: number; repeatDelaySeconds: number; maximum: number; toLast4: string | null; to: string | null };
   checks: Array<{ key: string; label: string; state: 'pass' | 'fail' | 'warn' | 'unknown'; detail: string }>;
 };
 

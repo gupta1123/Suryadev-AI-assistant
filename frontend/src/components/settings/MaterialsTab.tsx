@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
-import { toMessage, formatDateTime } from '../../lib/format';
+import { toMessage, formatDateTime, formatRelative } from '../../lib/format';
 import { FilterBar, FilterSelect, matchesSearch } from '../FilterBar';
 import { PaginationControls, usePagination } from '../PaginationControls';
-import { Modal } from '../Modal';
+import { SidePanel } from '../SidePanel';
 import { LiveNote, Pill, Skeleton } from './ui';
 
 type Material = { code: string; description: string; group: string; type: string; unit: string; enabled: boolean; source: string; updatedAt: string | null };
@@ -20,7 +20,6 @@ export function MaterialsTab() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [type, setType] = useState('');
-  const [code, setCode] = useState('');
   const [selected, setSelected] = useState<Material | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -53,32 +52,84 @@ export function MaterialsTab() {
     finally { setBusy(false); }
   }
   return <div className="st-section">
-    <div className="st-sectionhead"><div><h2>Products</h2></div>
-      <button type="button" className="button button--secondary" disabled={loading || busy} onClick={() => void load(true)}><RefreshCw size={15} /> Refresh from SAP</button></div>
     {notice && <LiveNote>{notice}</LiveNote>}{error && <LiveNote tone="bad">{error}</LiveNote>}
     {data?.directoryError && <div className="alert alert--error">{data.directoryError}</div>}
     {data && data.mode !== 'dashboard' && <LiveNote tone="bad">Dashboard product controls are not active. Changes are locked.</LiveNote>}
-    <form className="st-material-lookup" onSubmit={event => { event.preventDefault(); if (code.trim()) void load(false, code.trim().toUpperCase()); }}>
-      <label>Exact SAP product code<input value={code} maxLength={40} placeholder="e.g. 30000032" onChange={event => setCode(event.target.value)} /></label>
-      <button type="submit" className="button button--secondary" disabled={loading || !code.trim()}>Find in SAP</button></form>
-    <FilterBar search={search} searchPlaceholder="Search product code, description or group" onSearchChange={setSearch} active={Boolean(search || status)} onClear={() => { setSearch(''); setStatus(''); }}>
-      <FilterSelect label="Status" value={status} onChange={setStatus} options={[{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} />
-      <FilterSelect label="Type" value={type} onChange={setType} options={typeOptions} /></FilterBar>
-    {loading ? <Skeleton rows={5} /> : <>
-      <div className="st-material-table"><table className="st-mini"><thead><tr><th>Product code</th><th>SAP description</th><th>Type</th><th>Group</th><th>Status</th><th>Last changed</th><th>Action</th></tr></thead><tbody>
-        {paging.pageRows.map(row => <tr key={row.code}><td className="mono">{row.code}</td><td>{row.description || '—'}</td><td>{row.type ? typeLabel(row.type) : '—'}</td><td>{row.group || '—'}</td><td><Pill tone={row.enabled ? 'ok' : 'off'}>{row.enabled ? 'On' : 'Off'}</Pill>{row.source === 'server_default' && <small className="st-hint">Existing server approval</small>}</td><td>{row.updatedAt ? formatDateTime(row.updatedAt) : '—'}</td><td><button type="button" className="button button--secondary st-sm" disabled={data?.mode !== 'dashboard' || busy} onClick={() => { setSelected(row); setConfirmed(false); setError(''); }}>{row.enabled ? 'Turn off' : 'Turn on'}</button></td></tr>)}
-        {!paging.total && <tr><td colSpan={7}>No matching products. Try the exact SAP code lookup above.</td></tr>}
-      </tbody></table></div>
-      <PaginationControls {...paging} noun="products" onPageChange={paging.setPage} onPageSizeChange={paging.setPageSize} />
-    </>}
-    {data?.checkedAt && <p className="st-hint">SAP product list last refreshed {formatDateTime(data.checkedAt)}.</p>}
-    {selected && <Modal title={`${selected.enabled ? 'Turn off' : 'Turn on'} product?`} description={`SAP product ${selected.code}`} onClose={() => { if (!busy) setSelected(null); }}>
-      <div className="st-panel"><h3>{selected.code} — {selected.description || 'No description available'}</h3>
-        <p>{selected.enabled ? 'All unsent document messages containing this product will be blocked at the next dispatch check, including reminders, manager copies and document-linked help alerts.' : 'Confirm this is a product you authorise for WhatsApp. Enabling may release previously skipped or queued documents automatically on the next poll. Customer approval and document date rules still apply.'}</p>
-        <p>This button does not directly send a message. Automatic sending may start after confirmation. Documents dated before 20 October 2026 remain blocked.</p>
-        <label className="st-approval-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} /> I verified product {selected.code} and understand the effect on pending documents.</label>
+    <section className="st-card st-card--list">
+      <FilterBar search={search} searchPlaceholder="Search by code, description or group" onSearchChange={setSearch} active={Boolean(search || status || type)} onClear={() => { setSearch(''); setStatus(''); setType(''); }} trailing={(
+        <>
+          {data?.checkedAt && <span className="st-muted st-asof">Read from SAP {formatRelative(data.checkedAt)}</span>}
+          <button type="button" className="button button--secondary st-sm" disabled={loading || busy} onClick={() => void load(true)}><RefreshCw size={13} className={loading ? 'spin' : ''} aria-hidden="true" /> Refresh</button>
+        </>
+      )}>
+        <FilterSelect label="Status" value={status} onChange={setStatus} options={[{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} />
+        <FilterSelect label="Type" value={type} onChange={setType} options={typeOptions} />
+      </FilterBar>
+      {loading ? <Skeleton rows={5} /> : !paging.total ? (
+        <div className="empty-table">
+          <strong>No matching products</strong>
+          {/^[A-Za-z0-9-]{3,40}$/.test(search.trim())
+            ? <button type="button" className="st-link" disabled={loading} onClick={() => void load(false, search.trim().toUpperCase())}>Look up “{search.trim().toUpperCase()}” in SAP →</button>
+            : <p>Try a different search.</p>}
+        </div>
+      ) : (
+        <>
+          <div className="st-cust-head st-prod-head" aria-hidden="true">
+            <span>Product</span><span>Type</span><span>Group</span><span>Status</span><span>Last changed</span><span />
+          </div>
+          <ul className="st-cust-list">
+            {paging.pageRows.map(row => (
+              <li key={row.code} className="st-cust st-prod">
+                <div className="st-cust__who">
+                  <span className="st-avatar" aria-hidden="true">{(row.group || row.code).slice(0, 2).toUpperCase()}</span>
+                  <div><strong>{row.description || row.code}</strong><small>SAP {row.code}</small></div>
+                </div>
+                <div className="st-cust__cell" data-label="Type">{row.type ? typeLabel(row.type) : '—'}</div>
+                <div className="st-cust__cell" data-label="Group">{row.group || '—'}</div>
+                <div className="st-cust__cell" data-label="Status">
+                  <Pill tone={row.enabled ? 'ok' : 'off'}>{row.enabled ? 'On' : 'Off'}</Pill>
+                  {row.source === 'server_default' && <small>Existing server approval</small>}
+                </div>
+                <div className="st-cust__cell" data-label="Last changed">{row.updatedAt ? formatDateTime(row.updatedAt) : '—'}</div>
+                <div className="st-cust__actions">
+                  <button type="button" className={row.enabled ? 'button button--secondary st-sm' : 'button button--primary st-sm'} disabled={data?.mode !== 'dashboard' || busy} onClick={() => { setSelected(row); setConfirmed(false); setError(''); }}>{row.enabled ? 'Turn off' : 'Turn on'}</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <PaginationControls {...paging} noun="products" onPageChange={paging.setPage} onPageSizeChange={paging.setPageSize} />
+        </>
+      )}
+    </section>
+    {selected && (
+      <SidePanel
+        title={`${selected.enabled ? 'Turn off' : 'Turn on'} this product?`}
+        subtitle={`SAP ${selected.code}`}
+        busy={busy}
+        onClose={() => setSelected(null)}
+        footer={(
+          <>
+            <button className="button button--secondary" type="button" disabled={busy} onClick={() => setSelected(null)}>Cancel</button>
+            <button className={selected.enabled ? 'button button--danger' : 'button button--primary'} type="button" disabled={busy || !confirmed} onClick={() => void save()}>
+              {busy ? 'Saving…' : selected.enabled ? 'Turn off' : 'Turn on'}
+            </button>
+          </>
+        )}
+      >
+        <dl className="pm-facts">
+          <div><dt>Product</dt><dd>{selected.description || 'No description'}</dd></div>
+          <div><dt>Code</dt><dd className="mono">{selected.code}</dd></div>
+          <div><dt>Group</dt><dd>{selected.group || '—'}{selected.type ? ` · ${typeLabel(selected.type)}` : ''}</dd></div>
+          <div><dt>Now</dt><dd><Pill tone={selected.enabled ? 'ok' : 'off'}>{selected.enabled ? 'On' : 'Off'}</Pill></dd></div>
+        </dl>
+        <p className="pm-effect">
+          {selected.enabled
+            ? 'Unsent messages with this product are blocked at the next check, including reminders and manager copies.'
+            : 'Messages with this product can be sent, and skipped or queued documents may go out on the next check. Customer approval and the 20 October 2026 cut-off still apply.'}
+        </p>
+        <label className="st-approval-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} /> I’ve checked this product and understand the effect on pending documents.</label>
         {error && <LiveNote tone="bad">{error}</LiveNote>}
-        <div className="modal-footer"><button className="button button--secondary" disabled={busy} onClick={() => setSelected(null)}>Cancel</button><button className={selected.enabled ? 'button button--danger' : 'button button--primary'} disabled={busy || !confirmed} onClick={() => void save()}>{busy ? 'Saving…' : selected.enabled ? 'Turn off' : 'Turn on'}</button></div></div>
-    </Modal>}
+      </SidePanel>
+    )}
   </div>;
 }

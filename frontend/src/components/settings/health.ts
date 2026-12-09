@@ -65,7 +65,7 @@ export function buildIssues(input: {
       id: 'database',
       tone: 'bad',
       title: 'The database isn’t connected',
-      detail: 'Documents can’t be saved or tracked until your technical admin finishes the database setup.',
+      detail: 'Documents can’t be saved until the database is set up.',
       tab: 'connections',
       action: 'See connections',
     });
@@ -75,7 +75,7 @@ export function buildIssues(input: {
       id: 'whatsapp-missing',
       tone: 'bad',
       title: 'WhatsApp isn’t connected',
-      detail: 'The WhatsApp sign-in details are missing on the server, so nothing can be sent.',
+      detail: 'Nothing can be sent until it is set up on the server.',
       tab: 'connections',
       action: 'See connections',
     });
@@ -84,7 +84,7 @@ export function buildIssues(input: {
       id: 'whatsapp-off',
       tone: 'warn',
       title: 'WhatsApp sending is switched off',
-      detail: 'Documents are prepared but not sent. Your technical admin can switch sending on.',
+      detail: 'Documents are prepared but not sent.',
       tab: 'connections',
       action: 'See connections',
     });
@@ -96,7 +96,7 @@ export function buildIssues(input: {
         id: 'sap-host',
         tone: 'bad',
         title: 'The SAP system isn’t verified',
-        detail: 'Sending is blocked because the SAP address doesn’t match the system approved for this server.',
+        detail: 'Sending is blocked: the SAP address isn’t the approved one.',
         tab: 'connections',
         action: 'See connections',
       });
@@ -115,7 +115,7 @@ export function buildIssues(input: {
         id: 'sap-not-ready',
         tone: 'warn',
         title: 'Automatic SAP checking isn’t ready',
-        detail: 'A few server settings are still needed before new documents are picked up on their own.',
+        detail: 'Server settings are still needed.',
         tab: 'connections',
         action: 'See connections',
       });
@@ -127,7 +127,7 @@ export function buildIssues(input: {
       id: 'formats',
       tone: 'warn',
       title: `${waiting.length} message ${waiting.length === 1 ? 'format is' : 'formats are'} waiting for WhatsApp approval`,
-      detail: `${waiting.map((item) => item.label).join(', ')} can’t be sent until approved. They’re held and sent automatically afterwards.`,
+      detail: `${waiting.map((item) => item.label).join(', ')} are held until approved.`,
       tab: 'connections',
       action: 'See formats',
     });
@@ -148,7 +148,7 @@ export function buildIssues(input: {
         id: 'phone-changed',
         tone: 'warn',
         title: `${counts.review} ${counts.review === 1 ? 'customer has' : 'customers have'} a new number in SAP`,
-        detail: 'Sending to them is paused until you check and approve the new number.',
+        detail: 'Sending is paused until you approve the new number.',
         tab: 'customers',
         action: 'Review',
       });
@@ -158,7 +158,7 @@ export function buildIssues(input: {
         id: 'no-customers',
         tone: 'info',
         title: 'No customers are turned on yet',
-        detail: 'Documents are only sent to customers you turn on, so nothing goes out right now.',
+        detail: 'Nothing is sent until you turn customers on.',
         tab: 'customers',
         action: 'Choose customers',
       });

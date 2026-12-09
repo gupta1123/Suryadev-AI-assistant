@@ -210,7 +210,7 @@ export function DeliveryDetailPage({
             )}
 
               <section className="dd-card dd-details pf-rise" style={rise(2)} aria-label="Details">
-                <dl className="dd-facts">
+                <dl className="dd-facts dd-facts--row">
                   <div>
                     <dt>Customer</dt>
                     <dd>
@@ -218,19 +218,12 @@ export function DeliveryDetailPage({
                         ? <button className="pf-link" type="button" onClick={() => onNavigate(`/customers/${customer.id}`)}>{customer.display_name}</button>
                         : 'Customer unavailable'}
                     </dd>
+                    <small>SAP {customer?.sap_customer_number ?? '—'}</small>
                   </div>
-                  <div><dt>Customer code</dt><dd>{customer?.sap_customer_number ?? '—'}</dd></div>
                   <div><dt>Sent to</dt><dd className="mono">{job.metadata?.masked_recipient ?? '—'}</dd></div>
-                  <div><dt>Document</dt><dd>{documentLabel}</dd>{explainer && <small>{explainer}</small>}</div>
+                  <div><dt>Document</dt><dd>{documentLabel}</dd></div>
                   <div><dt>Number</dt><dd>{invoice?.sap_billing_document ?? `#${job.id}`}</dd></div>
                   <div><dt>Dated</dt><dd>{formatDate(invoice?.billing_document_date)}</dd></div>
-                  <div><dt>Created in SAP</dt><dd>{formatDate(job.created_at)}</dd></div>
-                  <div><dt>Sent</dt><dd>{sentAt ? formatDate(sentAt) : '—'}</dd><small>{sentAt ? formatTime(sentAt) : 'Not sent yet'}</small></div>
-                  <div>
-                    <dt>Read</dt>
-                    <dd>{message?.read_at ? formatDate(message.read_at) : '—'}</dd>
-                    <small>{message?.read_at ? formatTime(message.read_at) : message?.delivered_at ? 'Not confirmed' : 'Not yet'}</small>
-                  </div>
                 </dl>
                 <MarketingCopyStatus info={job.marketing_copy} />
                 <details className="ds-tech pf-tech">

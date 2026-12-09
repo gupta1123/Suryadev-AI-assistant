@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../lib/api';
-import { formatCurrency, formatDate, formatDateTime, toMessage } from '../lib/format';
+import { formatCurrency, formatDate, formatDateTime, formatPhone, toMessage } from '../lib/format';
 import type { EligibleInvoiceDetails, EligibleManagers, EligiblePaymentInvoice, PaymentState } from '../types';
 import { ReminderText } from './ReminderText';
 import { SidePanel } from './SidePanel';
@@ -17,7 +17,6 @@ export const PAYMENT_SHORT: Record<PaymentState, string> = {
 export function PaymentPill({ state }: { state: PaymentState }) {
   return <span className={`ep-pill ep-pill--${PAYMENT_TONE[state]} ep-pill--small`}>{PAYMENT_SHORT[state]}</span>;
 }
-const CHECK_MARK: Record<EligibleInvoiceDetails['checks'][number]['state'], string> = { pass: '✓', fail: '✕', warn: '!', unknown: '?' };
 
 /** Everything known about one eligible invoice, read live. Nothing here sends or changes anything. */
 export function EligibleInvoicePanel({ invoice, canStart, onClose, onStart }: {
@@ -46,6 +45,8 @@ export function EligibleInvoicePanel({ invoice, canStart, onClose, onStart }: {
     return () => { current = false; };
   }, [invoice.invoiceNumber]);
 
+  const creditDays = details?.dueDate && details.invoiceDate
+    ? Math.round((Date.parse(`${details.dueDate}T00:00:00Z`) - Date.parse(`${details.invoiceDate.slice(0, 10)}T00:00:00Z`)) / 86_400_000) : null;
   const days = details?.daysPastDue;
   const pastDue = days === null || days === undefined ? '—' : days > 0 ? `${days} ${days === 1 ? 'day' : 'days'} past` : days === 0 ? 'Due today' : `Due in ${-days} days`;
 
@@ -56,50 +57,66 @@ export function EligibleInvoicePanel({ invoice, canStart, onClose, onStart }: {
     footer={<><button className="button button--secondary" type="button" onClick={onClose}>Close</button>
       <button className="button button--primary" type="button" disabled={!canStart || !invoice.remindersOn || Boolean(invoice.hold)} onClick={onStart}>Start journey</button></>}
   >
-    {!invoice.remindersOn && <p className="sp-note">Payment reminders are off for this customer. Turn them on from Customers to start.</p>}
     {invoice.hold && <div className="alert alert--error" role="alert">On hold: {invoice.hold}.</div>}
     {error && <div className="alert alert--error" role="alert">Details could not be loaded: {error}</div>}
     {!details && !error && <div className="table-skeleton"><span /><span /><span /></div>}
     {details && <>
       <section className="ep-section">
         <h3>Payment</h3>
-        <p className={`ep-pill ep-pill--${PAYMENT_TONE[details.payment.state]}`}>{details.payment.label}</p>
+        <div className="ep-card">
+          <div className="ep-hero">
+            <div>
+              <span className="ep-label-sm">Still owed</span>
+              <strong className="ep-amount">{details.owed === null ? '—' : formatCurrency(details.owed, details.currency)}</strong>
+              {details.owed !== null && details.owed < details.amount && <small className="ep-sub">of {formatCurrency(details.amount, details.currency)} invoice total</small>}
+            </div>
+            <span className={`ep-pill ep-pill--${PAYMENT_TONE[details.payment.state]}`}>{details.payment.label}</span>
+          </div>
+          <div className="ep-stats">
+            <div className="ep-stat"><span className="ep-label-sm">Due date</span><strong>{details.dueDate ? formatDate(details.dueDate) : '—'}</strong><small>From SAP</small></div>
+            <div className={`ep-stat${days !== null && days !== undefined && days > 0 ? ' ep-stat--late' : ''}`}><span className="ep-label-sm">Past due</span><strong>{pastDue}</strong></div>
+            <div className="ep-stat"><span className="ep-label-sm">Credit period</span><strong>{creditDays === null ? '—' : creditDays === 0 ? 'Same day' : `${creditDays} ${creditDays === 1 ? 'day' : 'days'}`}</strong><small>From invoice date</small></div>
+          </div>
+        </div>
         {details.payment.state === 'paid' && <p className="sp-note">SAP shows this invoice as fully paid. Starting reminders would be wrong unless SAP is behind.</p>}
-        {details.payment.state === 'partly_paid' && <p className="sp-note">SAP shows part of this invoice as paid. The reminder quotes only the balance.</p>}
-        <dl className="sp-facts">
-          <div><dt>Still owed</dt><dd>{details.owed === null ? '—' : formatCurrency(details.owed, details.currency)}</dd></div>
-          <div><dt>Due date</dt><dd>{details.dueDate ? formatDate(details.dueDate) : '—'}<small>From SAP</small></dd></div>
-          <div><dt>Days past due date</dt><dd>{pastDue}</dd></div>
-          {details.payment.paymentTerms && <div><dt>Payment terms in SAP</dt><dd className="mono">{details.payment.paymentTerms}</dd></div>}
-        </dl>
       </section>
 
       <section className="ep-section">
         <h3>Invoice delivery</h3>
-        {details.delivery.delivered ? <dl className="sp-facts">
-          <div><dt>Status</dt><dd>{details.delivery.readAt ? 'Read by the customer' : details.delivery.deliveredAt ? 'Delivered' : 'Sent'}</dd></div>
-          <div><dt>Sent</dt><dd>{details.delivery.sentAt ? formatDateTime(details.delivery.sentAt) : '—'}</dd></div>
-          {details.delivery.deliveredAt && <div><dt>Delivered</dt><dd>{formatDateTime(details.delivery.deliveredAt)}</dd></div>}
-          {details.delivery.readAt && <div><dt>Read</dt><dd>{formatDateTime(details.delivery.readAt)}</dd></div>}
-          <div><dt>Sent to</dt><dd className="mono">{details.delivery.toLast4 ? `•••• ${details.delivery.toLast4}` : '—'}</dd></div>
-        </dl> : <p className="sp-note">This invoice was not delivered to the customer by this app.</p>}
+        {details.delivery.delivered ? <div className="ep-card">
+          <div className="ep-steps">
+            {([['Sent', details.delivery.sentAt ?? null], ['Delivered', details.delivery.deliveredAt ?? null], ['Read', details.delivery.readAt ?? null]] as const).map(([label, at]) => {
+              const [day, time] = at ? formatDateTime(at).split(', ') : [];
+              return <div key={label} className={at ? 'ep-step ep-step--done' : 'ep-step'}>
+                <span className="ep-label-sm">{label}</span>
+                <strong>{at ? day : '—'}</strong>
+                {at && <small>{time}</small>}
+              </div>;
+            })}
+          </div>
+          <div className="ep-row"><span>Sent to</span><strong className="mono">{formatPhone(details.delivery.to)}</strong></div>
+        </div> : <p className="sp-note">This invoice was not delivered to the customer by this app.</p>}
       </section>
 
       <section className="ep-section">
         <h3>On the invoice</h3>
-        <dl className="sp-facts">
-          <div><dt>Invoice date</dt><dd>{formatDate(details.invoiceDate)}</dd></div>
-          <div><dt>Created in SAP</dt><dd>{details.createdAt ? formatDateTime(details.createdAt) : '—'}</dd></div>
-          <div><dt>Total</dt><dd>{formatCurrency(details.amount, details.currency)}</dd></div>
-        </dl>
-        {details.items.length === 0 ? <p className="sp-note">No product lines are stored for this invoice.</p> : <ul className="sp-list">
-          {details.items.map((item) => <li key={item.number}>
-            <span><strong>{item.description ?? item.productId}</strong>
-              <small>{item.productId}{item.quantity !== null ? ` · ${item.quantity} ${item.unit ?? ''}` : ''}{item.amount !== null ? ` · ${formatCurrency(item.amount, details.currency)}` : ''}</small>
-              {item.batches.length > 0 && <details className="ep-batches"><summary>{item.batches.length} {item.batches.length === 1 ? 'batch' : 'batches'}</summary><p>{item.batches.join(', ')}</p></details>}</span>
-            <span className={item.enabled ? 'sp-state sp-state--ok' : 'sp-state sp-state--bad'}>{item.enabled ? 'On' : 'Off'}</span>
-          </li>)}
-        </ul>}
+        <div className="ep-card">
+          <div className="ep-stats ep-stats--two">
+            <div className="ep-stat"><span className="ep-label-sm">Invoice date</span><strong>{formatDate(details.invoiceDate)}</strong></div>
+            <div className="ep-stat"><span className="ep-label-sm">Created in SAP</span><strong>{details.createdAt ? formatDateTime(details.createdAt) : '—'}</strong></div>
+          </div>
+        </div>
+        {details.items.length === 0 ? <p className="sp-note">No product lines are stored for this invoice.</p> : <div className="ep-lines" role="table" aria-label="Products on this invoice">
+          <div className="ep-line ep-line--head" role="row"><span role="columnheader">Product</span><span role="columnheader">Quantity</span><span role="columnheader">Amount</span></div>
+          {details.items.map((item) => <div key={item.number} className="ep-line" role="row">
+            <span role="cell" className="ep-line__name"><strong>{item.description ?? item.productId}</strong>
+              <small>{item.productId}<em className={item.enabled ? 'ep-tag ep-tag--on' : 'ep-tag ep-tag--off'}>{item.enabled ? 'On' : 'Off'}</em></small>
+              {item.batches.length > 0 && <small>{item.batches.length === 1 ? 'Batch' : 'Batches'}: {item.batches.join(', ')}</small>}</span>
+            <span role="cell" className="ep-line__num">{item.quantity !== null ? `${item.quantity} ${item.unit ?? ''}` : '—'}</span>
+            <span role="cell" className="ep-line__num">{item.amount !== null ? formatCurrency(item.amount, details.currency) : '—'}</span>
+          </div>)}
+          <div className="ep-line ep-line--total" role="row"><span role="cell">Invoice total</span><span role="cell" /><span role="cell" className="ep-line__num">{formatCurrency(details.amount, details.currency)}</span></div>
+        </div>}
       </section>
 
       <section className="ep-section">
@@ -116,25 +133,15 @@ export function EligibleInvoicePanel({ invoice, canStart, onClose, onStart }: {
         </ul>
         <p className="ep-hint">First {formatDuration(details.reminders.firstDelaySeconds)} after you start, then every {formatDuration(details.reminders.repeatDelaySeconds)}, up to {details.reminders.maximum}. Marking paid stops them.</p>
         <dl className="sp-facts">
-          <div><dt>Reminders go to</dt><dd className="mono">{details.reminders.toLast4 ? `•••• ${details.reminders.toLast4}` : '—'}</dd></div>
+          <div><dt>Reminders go to</dt><dd className="mono">{formatPhone(details.reminders.to)}</dd></div>
           <div><dt>Marketing manager copy</dt><dd>{managersError ? 'Could not check right now'
             : !managers ? 'Checking SAP…'
             : !managers.enabled ? 'Switched off'
-            : managers.last4.length ? `${managers.last4.length} ${managers.last4.length === 1 ? 'manager' : 'managers'}: ${managers.last4.map((digits) => `•••• ${digits}`).join(', ')}`
+            : managers.numbers.length ? `${managers.numbers.length} ${managers.numbers.length === 1 ? 'manager' : 'managers'}: ${managers.numbers.map(formatPhone).join(', ')}`
             : 'No copy will be sent'}
-            {managers && managers.last4.length === 0 && managers.reason && <small>{managers.reason}</small>}</dd></div>
+            {managers && managers.numbers.length === 0 && managers.reason && <small>{managers.reason}</small>}</dd></div>
         </dl>
-        {managers && managers.last4.length > 0 && <p className="ep-hint">Each manager gets a copy of every reminder.</p>}
-      </section>
-
-      <section className="ep-section">
-        <h3>Why it is in this list</h3>
-        <ul className="ep-checks">
-          {details.checks.map((check) => <li key={check.key} className={`ep-check ep-check--${check.state}`}>
-            <span className="ep-check__mark" aria-hidden="true">{CHECK_MARK[check.state]}</span>
-            <span><strong>{check.label}</strong><small>{check.detail}</small></span>
-          </li>)}
-        </ul>
+        {managers && managers.numbers.length > 0 && <p className="ep-hint">Each manager gets a copy of every reminder.</p>}
       </section>
     </>}
   </SidePanel>;

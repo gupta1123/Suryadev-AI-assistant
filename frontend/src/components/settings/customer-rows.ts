@@ -14,7 +14,7 @@ export type CustomerRow = {
 };
 
 export const STATUS_PILL: Record<CustomerStatus, { tone: Tone; label: string }> = {
-  enabled: { tone: 'ok', label: 'Messaging on' },
+  enabled: { tone: 'ok', label: 'On' },
   review: { tone: 'warn', label: 'Number changed' },
   off: { tone: 'off', label: 'Off' },
   nophone: { tone: 'off', label: 'No number in SAP' },

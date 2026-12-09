@@ -5,7 +5,7 @@ import { formatCurrency, formatDate, formatPhone, toMessage } from '../../lib/fo
 import type { AutoPreview, AutoReminderState } from '../../types';
 import { Modal } from '../Modal';
 import { formatDuration } from './duration';
-import { Card, LiveNote, Pill, Skeleton } from './ui';
+import { Card, LiveNote, Pill, Skeleton, SwitchRow } from './ui';
 
 const SHOWN = 12;
 
@@ -15,6 +15,7 @@ export function AutoRemindersCard() {
   const [loadError, setLoadError] = useState('');
   const [goLive, setGoLive] = useState('');
   const [confirming, setConfirming] = useState<'on' | 'off' | null>(null);
+  const [editingDate, setEditingDate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
@@ -41,33 +42,44 @@ export function AutoRemindersCard() {
   const dateChanged = goLive !== (state.goLiveDate ?? '');
 
   return (
-    <Card
-      title="Automatic start"
-      description="When on, reminders start by themselves for due invoices of customers whose payment reminders are on. When off, you start each one from Payment follow-up."
-      action={<Pill tone={state.enabled ? 'ok' : 'off'}>{state.enabled ? 'On' : 'Off'}</Pill>}
-    >
-      <div className="st-stack">
-        <p>
-          {customerCount === 0
-            ? 'Payment reminders are off for every customer, so nothing can be sent. Turn customers on one by one from Customers.'
-            : `Payment reminders are on for ${customerCount} ${customerCount === 1 ? 'customer' : 'customers'}.`}
-          {' '}A journey only starts for an invoice that is due in SAP, was delivered, has every product On, and still has money owed.
-        </p>
-        <label className="field">
-          <span>Go-live date (optional)</span>
-          <input type="date" value={goLive} disabled={busy} onChange={(event) => { setGoLive(event.target.value); setSaved(''); }} />
-          <small>Only invoices that fall due on or after this date begin by themselves. Older invoices stay in All eligible for you to start by hand. Leave empty for no limit.</small>
-        </label>
-        {!state.serverCanSend && <LiveNote tone="bad">Payment reminder sending is not switched on for this server, so automatic reminders can't be turned on.</LiveNote>}
-        {error && <LiveNote tone="bad">{error}</LiveNote>}
-        {saved && <LiveNote>{saved}</LiveNote>}
-        <div className="st-panel__buttons">
-          {state.enabled
-            ? <button className="button button--danger" type="button" disabled={busy} onClick={() => setConfirming('off')}>Turn off automatic start</button>
-            : <button className="button button--primary" type="button" disabled={busy || !state.serverCanSend} onClick={() => setConfirming('on')}>Turn on automatic start</button>}
-          <button className="button button--secondary" type="button" disabled={busy || !dateChanged} onClick={() => void save({ enabled: state.enabled, goLiveDate: goLive }, 'Go-live date saved.')}>Save date</button>
+    <section className="ar-card">
+      <div className="ar-card__main">
+        <div>
+          <h2>Automatic start</h2>
+          <p>
+            {customerCount === 0
+              ? 'Payment reminders are off for every customer.'
+              : `Starts reminders by itself for ${customerCount} ${customerCount === 1 ? 'customer' : 'customers'} with payment reminders on.`}
+          </p>
         </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={state.enabled}
+          aria-label="Automatic start"
+          className="cp-switch"
+          disabled={busy || (!state.enabled && !state.serverCanSend)}
+          onClick={() => setConfirming(state.enabled ? 'off' : 'on')}
+        ><span /></button>
       </div>
+      <div className="ar-card__date">
+        <span className="ar-card__label">Only invoices due from</span>
+        {editingDate ? (
+          <>
+            <input id="ar-golive" type="date" aria-label="Go-live date" value={goLive} disabled={busy} onChange={(event) => { setGoLive(event.target.value); setSaved(''); }} />
+            <button className="button button--primary st-sm" type="button" disabled={busy || !dateChanged} onClick={() => void save({ enabled: state.enabled, goLiveDate: goLive }, 'Date saved.').then(() => setEditingDate(false))}>Save</button>
+            <button className="button button--secondary st-sm" type="button" disabled={busy} onClick={() => { setGoLive(state.goLiveDate ?? ''); setEditingDate(false); }}>Cancel</button>
+          </>
+        ) : (
+          <>
+            <strong>{state.goLiveDate ? formatDate(state.goLiveDate) : 'No limit'}</strong>
+            <button className="button button--secondary st-sm" type="button" onClick={() => setEditingDate(true)}>Edit</button>
+          </>
+        )}
+      </div>
+      {!state.serverCanSend && <LiveNote tone="bad">Sending isn’t switched on for this server, so automatic start can’t be turned on.</LiveNote>}
+      {error && <LiveNote tone="bad">{error}</LiveNote>}
+      {saved && <LiveNote>{saved}</LiveNote>}
       {confirming && (
         <Modal
           title={confirming === 'on' ? 'Turn on automatic start?' : 'Turn off automatic start?'}
@@ -77,7 +89,6 @@ export function AutoRemindersCard() {
           onClose={() => { if (!busy) setConfirming(null); }}
         >
           {confirming === 'on' && <ul className="st-bullets">
-            <li>Check each turned-on customer first (Customers → the customer → Payment reminders).</li>
             <li>{goLive ? `Only invoices falling due on or after ${formatDate(goLive)} begin.` : 'No go-live date is set, so older invoices of turned-on customers begin too.'}</li>
           </ul>}
           {error && <LiveNote tone="bad">{error}</LiveNote>}
@@ -90,37 +101,28 @@ export function AutoRemindersCard() {
           </div>
         </Modal>
       )}
-    </Card>
+    </section>
   );
 }
 
 /** One customer's payment reminder switch, shown in the customer panel. Off until someone turns it on. */
-export function AutoReminderSection({ customerNumber, revision, onOpen }: { customerNumber: string; revision: number; onOpen: () => void }) {
+export function AutoReminderSection({ customerNumber, revision, available = true, onOpen }: { customerNumber: string; revision: number; available?: boolean; onOpen: () => void }) {
   const [state, setState] = useState<AutoReminderState | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
+    if (!available) return;
     let current = true;
     apiRequest<AutoReminderState>('/payment-follow-up/auto').then((next) => { if (current) setState(next); }).catch((failure) => { if (current) setError(toMessage(failure)); });
     return () => { current = false; };
-  }, [revision]);
-  const on = Boolean(state?.customers.includes(customerNumber));
-  return (
-    <section className="st-panel__block">
-      <div className="st-panel__title">
-        <h3>Payment reminders</h3>
-        {state && <Pill tone={on ? 'ok' : 'off'}>{on ? 'On' : 'Off'}</Pill>}
-      </div>
-      <p>{!on ? 'No payment reminder can be sent to this customer.'
-        : state?.enabled ? 'Reminders start by themselves for this customer\'s due invoices, and stop when SAP shows them paid.'
-        : 'You can start reminders for this customer from Payment follow-up. Nothing starts by itself.'}</p>
-      {error && <LiveNote tone="bad">{error}</LiveNote>}
-      <div className="st-panel__buttons">
-        <button className={on ? 'button button--secondary' : 'button button--primary'} type="button" disabled={!state} onClick={onOpen}>
-          {on ? 'Turn off payment reminders' : 'Turn on payment reminders…'}
-        </button>
-      </div>
-    </section>
-  );
+  }, [revision, available]);
+  const on = available && Boolean(state?.customers.includes(customerNumber));
+  const text = error ? error
+    : !available ? 'Turn on invoices and memos first.'
+    : !state ? 'Checking…'
+    : !on ? 'Off. None are sent.'
+    : state.enabled ? 'Start by themselves for due invoices.'
+    : 'You start each one from Payment follow-up.';
+  return <SwitchRow title="Payment reminders" text={text} on={on} disabled={!available || !state} onToggle={onOpen} />;
 }
 
 /** Shows exactly what switching the customer would do before it does anything. */
@@ -156,13 +158,13 @@ export function AutoReminderConfirm({ customerNumber, customerName, onBack, onDo
       {!preview && !error && <p role="status">Checking this customer's invoices in SAP…</p>}
       {preview && turningOff && <>
         <h3 className="st-confirm__title">Turn off payment reminders for {customerName}?</h3>
-        <p>No more reminders are sent to this customer, including journeys already running. Those wait, and carry on if you turn this on again.</p>
+        <p>Stops all reminders to this customer, including running ones. They resume if you turn it back on.</p>
       </>}
       {preview && !turningOff && <>
         <h3 className="st-confirm__title">Turn on payment reminders for {customerName}?</h3>
         <p>Reminders go to <strong className="mono">{preview.toLast4 ? `•••• ${preview.toLast4}` : formatPhone(null)}</strong>. {preview.masterOn
           ? 'Automatic start is ON, so journeys start within about a minute.'
-          : 'Automatic start is off, so nothing is sent now. You start each one from Payment follow-up.'}</p>
+          : 'Nothing is sent now; you start each one from Payment follow-up.'}</p>
         <p className="st-hint">First reminder {formatDuration(preview.timing.firstDelaySeconds)} after a journey starts, then every {formatDuration(preview.timing.repeatDelaySeconds)}, up to {preview.timing.maximum}. {preview.masterOn && (preview.goLiveDate ? `Only invoices falling due on or after ${formatDate(preview.goLiveDate)} begin.` : 'No go-live date is set.')}</p>
         <h4>{count === 0 ? 'No invoice is ready for a reminder right now' : preview.masterOn ? `${count} ${count === 1 ? 'invoice would' : 'invoices would'} start` : `${count} ${count === 1 ? 'invoice is' : 'invoices are'} ready for you to start`}</h4>
         {count > 0 && <ul className="sp-list">

@@ -29,17 +29,9 @@ export function RemindersTab({
   const [savedAt, setSavedAt] = useState<number | null>(null);
   if (!paymentConfig) return <Skeleton rows={3} />;
   const state = paymentState(paymentConfig);
-  const pill = STATE_PILL[state];
 
   return (
     <div className="st-stack">
-      <div className="st-intro">
-        <div>
-          <h2>Payment reminders</h2>
-        </div>
-        <Pill tone={pill.tone}>{pill.label}</Pill>
-      </div>
-
       {state !== 'live' && state !== 'test' && (
         <div className="alert alert--info" role="status">
           Reminders are {state === 'paused' ? 'paused' : 'switched off'} on the server right now. You can still set the timing — it’s used once reminders are switched on.
@@ -79,6 +71,7 @@ function ReminderTimingForm({
   const [maximum, setMaximum] = useState(String(config.maximumTestReminders));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [editing, setEditing] = useState(false);
 
   const firstSeconds = Number(first.amount) * UNIT_SECONDS[first.unit];
   const repeatSeconds = Number(repeat.amount) * UNIT_SECONDS[repeat.unit];
@@ -115,6 +108,7 @@ function ReminderTimingForm({
         }),
       });
       await onSaved();
+      setEditing(false);
     } catch (failure) {
       setError(toMessage(failure));
     } finally {
@@ -127,6 +121,7 @@ function ReminderTimingForm({
     setRepeat(splitDuration(config.repeatReminderDelaySeconds));
     setMaximum(String(config.maximumTestReminders));
     setError('');
+    setEditing(false);
   }
 
   const shown = problem ? 0 : Math.min(maximumCount, TRACK_LIMIT);
@@ -138,20 +133,27 @@ function ReminderTimingForm({
 
   return (
     <form onSubmit={(event) => void save(event)} className="st-stack">
-      <Card title="Reminder timing">
-        <p className="st-hint">The due date and the amount still owed come from SAP, so there is no number of days to set here.</p>
-        <div className="st-timing">
-          <DurationField label="First reminder" hint="after the user starts the journey" value={first} onChange={touch(setFirst)} problem={firstProblem} />
-          <DurationField label="Then every" hint="after the previous reminder" value={repeat} onChange={touch(setRepeat)} problem={repeatProblem} disabled={maximumCount === 1} />
-          <label className="field">
-            <span>Send at most</span>
-            <div className="st-pair">
-              <input type="number" min={1} max={10} step={1} inputMode="numeric" value={maximum} onChange={(event) => touch(setMaximum)(event.target.value)} aria-invalid={Boolean(maximumProblem)} />
-              <span className="st-pair__suffix">{maximumCount === 1 ? 'reminder' : 'reminders'}</span>
-            </div>
-            {maximumProblem ? <small className="text-danger">{maximumProblem}</small> : <small>per invoice, unless it’s paid first</small>}
-          </label>
-        </div>
+      <Card>
+        {editing ? (
+          <div className="st-timing">
+            <DurationField label="First reminder" hint="after you start it" value={first} onChange={touch(setFirst)} problem={firstProblem} />
+            <DurationField label="Then every" hint="after the previous reminder" value={repeat} onChange={touch(setRepeat)} problem={repeatProblem} disabled={maximumCount === 1} />
+            <label className="field">
+              <span>Send at most</span>
+              <div className="st-pair">
+                <input type="number" min={1} max={10} step={1} inputMode="numeric" value={maximum} onChange={(event) => touch(setMaximum)(event.target.value)} aria-invalid={Boolean(maximumProblem)} />
+                <span className="st-pair__suffix">{maximumCount === 1 ? 'reminder' : 'reminders'}</span>
+              </div>
+              {maximumProblem ? <small className="text-danger">{maximumProblem}</small> : <small>per invoice, unless it’s paid first</small>}
+            </label>
+          </div>
+        ) : (
+          <dl className="st-timing st-timing--view">
+            <div><dt>First reminder</dt><dd>{formatDuration(config.firstReminderDelaySeconds)}</dd><small>after you start it</small></div>
+            <div><dt>Then every</dt><dd>{config.maximumTestReminders > 1 ? formatDuration(config.repeatReminderDelaySeconds) : '—'}</dd><small>{config.maximumTestReminders > 1 ? 'after the previous reminder' : 'only one reminder is sent'}</small></div>
+            <div><dt>Send at most</dt><dd>{config.maximumTestReminders} {config.maximumTestReminders === 1 ? 'reminder' : 'reminders'}</dd><small>per invoice, unless it’s paid first</small></div>
+          </dl>
+        )}
       </Card>
 
       <Card title="What the customer will experience">
@@ -185,7 +187,6 @@ function ReminderTimingForm({
                 <small>when paid</small>
               </li>
             </ol>
-            <p className="st-summary">SAP due date reached → eligible. After Start journey: first reminder in {formatDuration(firstSeconds)}, then every {formatDuration(repeatSeconds)}, up to {maximumCount}. Marking paid stops reminders.</p>
           </>
         )}
       </Card>
@@ -201,8 +202,14 @@ function ReminderTimingForm({
                     : `Using the standard timing (${formatDuration(config.firstReminderDelaySeconds)}, then ${formatDuration(config.repeatReminderDelaySeconds)}).`}
                 </p>}
         </div>
-        <button className="button button--secondary" type="button" disabled={saving || !changed} onClick={reset}>Discard changes</button>
-        <button className="button button--primary" type="submit" disabled={saving || !changed || Boolean(problem)}>{saving ? 'Saving…' : 'Save timing'}</button>
+        {editing ? (
+          <>
+            <button className="button button--secondary" type="button" disabled={saving} onClick={reset}>Cancel</button>
+            <button className="button button--primary" type="submit" disabled={saving || !changed || Boolean(problem)}>{saving ? 'Saving…' : 'Save timing'}</button>
+          </>
+        ) : (
+          <button className="button button--secondary" type="button" onClick={() => setEditing(true)}>Edit timing</button>
+        )}
       </div>
     </form>
   );
