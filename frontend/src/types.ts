@@ -532,6 +532,47 @@ export type AutoPreview = {
 
 export type EligibleManagers = { enabled: boolean; last4: string[]; numbers: string[]; reason: string | null };
 
+export type CombinedPreview = {
+  customerNumber: string;
+  customerName: string;
+  holdReason: string | null;
+  excluded: boolean;
+  remindersOn: boolean;
+  unmatched: number;
+  included: number;
+  notIncluded: number;
+  totalDue: string;
+  messages: Array<{ part: number; of: number; templateName: string; lines: string[]; text: string }>;
+};
+
+export type CombinedSettings = {
+  enabled: boolean;
+  holdUnmatched: boolean;
+  managerCopy: boolean;
+  excludedCustomers: string[];
+  /** Why the server switched sending off by itself, or null. */
+  stoppedReason: string | null;
+  serverCanSend: boolean;
+  managerCopyAvailable: boolean;
+  customersOn: number;
+};
+
+export type ReminderAlarm = {
+  warnings: string[];
+  lateCount: number;
+  late: Array<{ invoiceNumber: string; dueSince: string; reason: string }>;
+  notReminded: Array<{ customerNumber: string; reason: string }>;
+};
+
+export type CombinedSends = {
+  customers: number;
+  accepted: number;
+  failed: number;
+  unknown: number;
+  notSent: number;
+  problems: Array<{ customerNumber: string; status: string; detail: string }>;
+};
+
 export type EligibleInvoiceDetails = {
   invoiceNumber: string; customerName: string; customerNumber: string;
   invoiceDate: string; createdAt: string | null; amount: number; owed: number | null; currency: string;

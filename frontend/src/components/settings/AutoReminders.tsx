@@ -2,7 +2,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import { formatCurrency, formatDate, formatPhone, toMessage } from '../../lib/format';
-import type { AutoPreview, AutoReminderState } from '../../types';
+import type { AutoPreview, AutoReminderState, CombinedPreview, CombinedSettings } from '../../types';
 import { Modal } from '../Modal';
 import { formatDuration } from './duration';
 import { Card, LiveNote, Pill, Skeleton, SwitchRow } from './ui';
@@ -36,6 +36,8 @@ export function AutoRemindersCard() {
     } catch (failure) { setError(toMessage(failure)); } finally { setBusy(false); }
   }
 
+  const combined = useCombinedOn();
+
   if (loadError) return <Card title="Automatic start"><LiveNote tone="bad">{loadError}</LiveNote></Card>;
   if (!state) return <Skeleton rows={2} />;
   const customerCount = state.customers.length;
@@ -47,7 +49,9 @@ export function AutoRemindersCard() {
         <div>
           <h2>Automatic start</h2>
           <p>
-            {customerCount === 0
+            {combined
+              ? 'Combined reminders are on, so no separate reminders start. This switch and the date below do not apply to them.'
+              : customerCount === 0
               ? 'Payment reminders are off for every customer.'
               : `Starts reminders by itself for ${customerCount} ${customerCount === 1 ? 'customer' : 'customers'} with payment reminders on.`}
           </p>
@@ -105,6 +109,17 @@ export function AutoRemindersCard() {
   );
 }
 
+/** Whether combined reminders are switched on. False until known. */
+function useCombinedOn(): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let current = true;
+    apiRequest<CombinedSettings>('/payment-follow-up/combined/settings').then((value) => { if (current) setOn(value.enabled); }).catch(() => undefined);
+    return () => { current = false; };
+  }, []);
+  return on;
+}
+
 /** One customer's payment reminder switch, shown in the customer panel. Off until someone turns it on. */
 export function AutoReminderSection({ customerNumber, revision, available = true, onOpen }: { customerNumber: string; revision: number; available?: boolean; onOpen: () => void }) {
   const [state, setState] = useState<AutoReminderState | null>(null);
@@ -115,11 +130,13 @@ export function AutoReminderSection({ customerNumber, revision, available = true
     apiRequest<AutoReminderState>('/payment-follow-up/auto').then((next) => { if (current) setState(next); }).catch((failure) => { if (current) setError(toMessage(failure)); });
     return () => { current = false; };
   }, [revision, available]);
+  const combined = useCombinedOn();
   const on = available && Boolean(state?.customers.includes(customerNumber));
   const text = error ? error
     : !available ? 'Turn on invoices and memos first.'
     : !state ? 'Checking…'
     : !on ? 'Off. None are sent.'
+    : combined ? 'One combined statement of all overdue invoices.'
     : state.enabled ? 'Start by themselves for due invoices.'
     : 'You start each one from Payment follow-up.';
   return <SwitchRow title="Payment reminders" text={text} on={on} disabled={!available || !state} onToggle={onOpen} />;
@@ -132,9 +149,18 @@ export function AutoReminderConfirm({ customerNumber, customerName, onBack, onDo
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [combinedOn, setCombinedOn] = useState<boolean | null>(null);
+  const [statement, setStatement] = useState<CombinedPreview | null>(null);
 
   useEffect(() => {
     let current = true;
+    // With combined reminders on, turning a customer on sends a statement by itself, so its size is shown first.
+    apiRequest<CombinedSettings>('/payment-follow-up/combined/settings')
+      .then(async (value) => {
+        const found = value.enabled ? await apiRequest<CombinedPreview>(`/payment-follow-up/customers/${encodeURIComponent(customerNumber)}/combined-preview`) : null;
+        if (current) { setStatement(found); setCombinedOn(value.enabled); }
+      })
+      .catch((failure) => { if (current) setError(toMessage(failure)); });
     apiRequest<AutoPreview>(`/payment-follow-up/auto/preview/${encodeURIComponent(customerNumber)}`)
       .then((value) => { if (current) setPreview(value); }).catch((failure) => { if (current) setError(toMessage(failure)); });
     return () => { current = false; };
@@ -160,7 +186,17 @@ export function AutoReminderConfirm({ customerNumber, customerName, onBack, onDo
         <h3 className="st-confirm__title">Turn off payment reminders for {customerName}?</h3>
         <p>Stops all reminders to this customer, including running ones. They resume if you turn it back on.</p>
       </>}
-      {preview && !turningOff && <>
+      {preview && !turningOff && combinedOn === null && !error && <p role="status">Working out what would be sent…</p>}
+      {preview && !turningOff && combinedOn && statement && <>
+        <h3 className="st-confirm__title">Turn on payment reminders for {customerName}?</h3>
+        <p>Reminders go to <strong className="mono">{preview.toLast4 ? `•••• ${preview.toLast4}` : formatPhone(null)}</strong>. Combined reminders are on, so a statement of all overdue invoices is sent by itself, between 10 am and 7 pm.</p>
+        {statement.messages.length > 0
+          ? <h4>{statement.messages.length} {statement.messages.length === 1 ? 'message' : 'messages'} each time · {statement.included} {statement.included === 1 ? 'invoice' : 'invoices'} · {statement.totalDue}</h4>
+          : <h4>Nothing would be sent right now{statement.holdReason ? `: ${statement.holdReason}` : ''}</h4>}
+        <p className="st-hint">Repeats every {formatDuration(preview.timing.repeatDelaySeconds)}, at most once a day, up to {preview.timing.maximum} times for this customer.</p>
+        {statement.messages.length > 0 && <label className="st-approval-check"><input type="checkbox" checked={checked} disabled={busy} onChange={(event) => setChecked(event.target.checked)} /> I understand the customer gets {statement.messages.length} {statement.messages.length === 1 ? 'message' : 'messages'} each time.</label>}
+      </>}
+      {preview && !turningOff && combinedOn === false && <>
         <h3 className="st-confirm__title">Turn on payment reminders for {customerName}?</h3>
         <p>Reminders go to <strong className="mono">{preview.toLast4 ? `•••• ${preview.toLast4}` : formatPhone(null)}</strong>. {preview.masterOn
           ? 'Automatic start is ON, so journeys start within about a minute.'
@@ -182,7 +218,7 @@ export function AutoReminderConfirm({ customerNumber, customerName, onBack, onDo
       {saveError && <LiveNote tone="bad">{saveError}</LiveNote>}
       <div className="modal-footer">
         <button className="button button--secondary" type="button" onClick={onBack} disabled={busy}>Cancel</button>
-        <button className={turningOff ? 'button button--danger' : 'button button--primary'} type="button" disabled={!preview || busy || (!turningOff && preview.masterOn && count > 0 && !checked)} onClick={() => void apply()}>
+        <button className={turningOff ? 'button button--danger' : 'button button--primary'} type="button" disabled={!preview || busy || (!turningOff && (combinedOn === null || (combinedOn ? Boolean(statement?.messages.length) : preview.masterOn && count > 0) && !checked))} onClick={() => void apply()}>
           {busy ? 'Saving…' : turningOff ? 'Turn off' : 'Turn on'}
         </button>
       </div>

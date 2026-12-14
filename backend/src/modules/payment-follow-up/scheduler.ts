@@ -7,6 +7,7 @@ import {
 import { getReminderSettings } from './settings.js';
 import { processPaymentFollowUpQueue } from './worker.js';
 import { runPaymentAutomationIfDue } from './automation.js';
+import { runCombinedRemindersIfDue } from './combined-service.js';
 
 let timer: NodeJS.Timeout | undefined;
 let running = false;
@@ -38,6 +39,7 @@ export async function runPaymentFollowUpSchedule(): Promise<void> {
   try {
     // Fully-paid journeys are closed and automatic customers' invoices started (at most once a minute).
     void runPaymentAutomationIfDue();
+    void runCombinedRemindersIfDue();
     const repaired = await repairStalledPaymentSchedules();
     if (repaired.length) {
       console.log(`Rescheduled payment reminders that were missed after delivery: cases ${repaired.join(', ')}`);

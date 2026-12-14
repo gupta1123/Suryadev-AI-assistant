@@ -1,5 +1,7 @@
-import { formatCurrency, formatDate, formatPhone } from '../lib/format';
-import type { EligiblePaymentInvoice } from '../types';
+import { useState } from 'react';
+import { apiRequest } from '../lib/api';
+import { formatCurrency, formatDate, formatPhone, toMessage } from '../lib/format';
+import type { CombinedPreview, EligiblePaymentInvoice } from '../types';
 import { PaymentPill } from './EligibleInvoicePanel';
 import { SidePanel } from './SidePanel';
 
@@ -72,6 +74,20 @@ export function EligibleCustomerPanel({ group, canStart, onClose, onOpenInvoice,
 }) {
   const late = group.daysLate;
   const ready = group.ready;
+  const [preview, setPreview] = useState<CombinedPreview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+
+  async function showPreview() {
+    setPreviewing(true); setPreviewError('');
+    try {
+      setPreview(await apiRequest<CombinedPreview>(`/payment-follow-up/customers/${encodeURIComponent(group.customerNumber)}/combined-preview`));
+    } catch (cause) {
+      setPreviewError(toMessage(cause));
+    } finally {
+      setPreviewing(false);
+    }
+  }
 
   return <SidePanel
     title={group.customerName}
@@ -108,6 +124,21 @@ export function EligibleCustomerPanel({ group, canStart, onClose, onOpenInvoice,
         <div><dt>Can start now</dt><dd>{ready.length} of {group.invoices.length}</dd></div>
       </dl>
       {!group.messagingOn && <p className="sp-note">Messaging is off for this customer. These invoices are shown for information only.</p>}
+    </section>
+
+    <section className="ep-section">
+      <h3>Combined reminder</h3>
+      <p className="ep-hint">All overdue invoices in one statement, 10 to a message, read from SAP now. This is a preview only. Nothing is sent from here.</p>
+      {!preview && <button className="button button--secondary" type="button" disabled={previewing} onClick={() => void showPreview()}>{previewing ? 'Reading SAP…' : 'Preview combined message'}</button>}
+      {previewError && <div className="alert alert--error" role="alert">Could not prepare the preview: {previewError}</div>}
+      {preview && <>
+        {preview.holdReason && <p className="sp-note">Nothing would be sent: {preview.holdReason}</p>}
+        {preview.messages.length > 0 && <p className="ep-hint">{`${preview.messages.length} ${preview.messages.length === 1 ? 'message' : 'messages'} each time · ${preview.included} ${preview.included === 1 ? 'invoice' : 'invoices'} · total ${preview.totalDue}`}</p>}
+        {preview.messages.map((message) => <div key={message.part}>
+          <p className="ep-label">Message {message.part} of {message.of} <span className="ep-hint">· template {message.templateName}</span></p>
+          <div className="ep-message ec-text">{message.text}</div>
+        </div>)}
+      </>}
     </section>
 
     <section className="ep-section">

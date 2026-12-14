@@ -96,6 +96,10 @@ const envSchema = z.object({
   PAYMENT_DEMO_RECENT_DAYS: z.coerce.number().int().min(1).max(60).default(14),
   MSG91_PAYMENT_TEMPLATE_NAME: z.string().min(1).default('payment_reminder_v3'),
   MSG91_PAYMENT_TEMPLATE_LANGUAGE: z.string().min(1).default('en'),
+  // Combined reminders: templates are named <prefix>01 to <prefix>10 by number of invoice lines.
+  MSG91_COMBINED_TEMPLATE_PREFIX: z.string().min(1).default('payment_summary_v1_n'),
+  // Combined reminders also need the switch in Settings. Off unless the server says otherwise.
+  COMBINED_REMINDER_SEND_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   PAYMENT_FIRST_REMINDER_DELAY_SECONDS: z.coerce.number().int().min(5).max(86400).default(120),
   PAYMENT_REPEAT_REMINDER_DELAY_SECONDS: z.coerce.number().int().min(5).max(604800).default(604800),
   PAYMENT_TEST_MAX_REMINDERS: z.coerce.number().int().min(1).max(10).default(2),

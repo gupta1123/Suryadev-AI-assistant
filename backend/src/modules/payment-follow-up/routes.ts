@@ -31,9 +31,12 @@ import { processDeliveryQueue } from '../invoice-delivery/worker.js';
 import { paymentDetailsSchema } from './payment-details.js';
 import { getEligibleInvoiceDetails, getManagerPreview } from './invoice-details.js';
 import { listSapOpenInvoices } from './sap-open-invoices.js';
+import { combinedTemplatesProblem, previewStatement, resetCombinedSkips, serverCanSendCombined, todaysCombinedSends } from './combined-service.js';
+import { combinedChangeSchema, getCombinedSettings, saveCombinedSettings } from './combined-settings.js';
 import { autoMasterSchema, getAutoSettings, saveAutoMaster, serverCanSendReminders, setAutoCustomer } from './auto-settings.js';
 import { previewAutoStart } from './automation.js';
 import { clearEligiblePaymentCache, listEligiblePaymentInvoices, sendManualRemindersNow, sendNowSchema, startJourneySchema, startManualPaymentJourney } from './manual-journeys.js';
+import { reminderAlarm } from './reminder-alarm.js';
 
 const caseIdSchema = z.coerce.number().int().positive();
 
@@ -109,6 +112,38 @@ paymentFollowUpRouter.post(
 
 paymentFollowUpRouter.get('/sap-unpaid', asyncHandler(async (_request, response) => {
   response.json({ data: await listSapOpenInvoices() });
+}));
+// Read-only: what a customer would be sent now, read fresh from SAP. Nothing is sent or stored.
+paymentFollowUpRouter.get('/customers/:customerNumber/combined-preview', asyncHandler(async (request, response) => {
+  response.json({ data: await previewStatement(customerNumberSchema.parse(request.params.customerNumber)) });
+}));
+const combinedView = async (settings: Awaited<ReturnType<typeof getCombinedSettings>>) => ({
+  ...settings,
+  serverCanSend: serverCanSendCombined(),
+  managerCopyAvailable: env.MSG91_MARKETING_COPY_ENABLED,
+  customersOn: Object.keys((await getAutoSettings()).customers).length,
+});
+paymentFollowUpRouter.get('/combined/settings', asyncHandler(async (_request, response) => {
+  response.json({ data: await combinedView(await getCombinedSettings()) });
+}));
+paymentFollowUpRouter.put('/combined/settings', asyncHandler(async (request: AuthenticatedRequest, response) => {
+  const parsed = combinedChangeSchema.safeParse(request.body ?? {});
+  if (!parsed.success) throw new HttpError(400, 'Combined reminder settings are invalid');
+  if (parsed.data.enabled) {
+    if (!serverCanSendCombined()) throw new HttpError(409, 'Combined reminder sending is not switched on for this server yet.');
+    const problem = await combinedTemplatesProblem();
+    if (problem) throw new HttpError(409, problem);
+  }
+  const saved = await saveCombinedSettings(parsed.data, request.auth?.user);
+  resetCombinedSkips();
+  response.json({ data: await combinedView(saved) });
+}));
+paymentFollowUpRouter.get('/combined/sends', asyncHandler(async (_request, response) => {
+  response.json({ data: await todaysCombinedSends() });
+}));
+
+paymentFollowUpRouter.get('/alarm', asyncHandler(async (_request, response) => {
+  response.json({ data: await reminderAlarm() });
 }));
 paymentFollowUpRouter.get('/eligible', asyncHandler(async (_request, response) => {
   response.json({ data: await listEligiblePaymentInvoices() });

@@ -14,6 +14,8 @@ import {
   type TimeUnit,
 } from './duration';
 import { AutoRemindersCard } from './AutoReminders';
+import { CombinedRemindersCard } from './CombinedReminders';
+import { ReminderAlarmBanner } from '../ReminderAlarmBanner';
 import { paymentState, STATE_PILL } from './health';
 import { Card, LiveNote, Pill, Skeleton } from './ui';
 
@@ -47,6 +49,10 @@ export function RemindersTab({
       />
 
       <AutoRemindersCard />
+
+      <CombinedRemindersCard />
+
+      <ReminderAlarmBanner />
 
       <p className="st-foot-note st-foot-note--plain">
         <Lock size={13} aria-hidden="true" /> Reminders stop automatically when an invoice is marked as paid, or when SAP shows it as fully paid.

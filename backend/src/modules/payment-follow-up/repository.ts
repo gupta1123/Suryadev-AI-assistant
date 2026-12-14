@@ -24,6 +24,8 @@ import { auditUserId, defaultReminderSettings, getReminderSettings, journeySetti
 import { assertManualJourneyAllowed } from './journey-guard.js';
 import { paymentDetailsForStorage, type PaymentDetails } from './payment-details.js';
 import { documentDateBlocker } from '../messaging/document-date-policy.js';
+import { allRows } from '../../lib/all-rows.js';
+import { findDueCase } from './due-case.js';
 
 const TEST_POLICY_NAME = 'Local controlled payment follow-up test';
 const TEST_STAGE_CODE = 'due_today';
@@ -972,15 +974,16 @@ export async function skipResolvedPaymentReminderJob(jobId: number): Promise<voi
 // reminder never got its follow-up scheduled, schedule it here.
 export async function repairStalledPaymentSchedules(now = new Date()): Promise<number[]> {
   const client = getSupabaseServerClient();
-  const { data: cases, error } = await client
+  const cases = await allRows<{ id: number; invoice_id: number; last_reminder_at: string | null }>((from, to) => client
     .from('payment_follow_up_cases')
     .select('id,invoice_id,last_reminder_at')
     .eq('status', 'paused')
-    .is('next_action_at', null);
-  if (error) throw new Error(`Unable to check paused payment cases: ${error.message}`);
+    .is('next_action_at', null)
+    .order('id')
+    .range(from, to), 'Unable to check paused payment cases');
   const repaired: number[] = [];
   const recentCutoff = now.getTime() - 24 * 60 * 60 * 1000;
-  for (const paymentCase of cases ?? []) {
+  for (const paymentCase of cases) {
     const { data: receivable } = await client
       .from('invoice_receivables')
       .select('raw_data')
@@ -1063,27 +1066,9 @@ export async function enqueueNextDuePaymentReminder(): Promise<PaymentScheduleRe
   assertLocalPaymentSchedulerBoundary();
   const client = getSupabaseServerClient();
   const now = new Date();
-  let caseQuery = client
-    .from('payment_follow_up_cases')
-    .select('id,invoice_id,status,next_action_at')
-    .eq('status', 'active')
-    .lte('next_action_at', now.toISOString())
-    .order('next_action_at', { ascending: true })
-    .limit(1);
-  const { data: eligibleReceivables, error: eligibleError } = await client
-    .from('invoice_receivables')
-    .select('invoice_id,raw_data');
-  if (eligibleError) {
-    throw new Error(`Unable to identify controlled payment receivables: ${eligibleError.message}`);
-  }
-  const eligibleInvoiceIds = (eligibleReceivables ?? [])
-    .filter((row) => isRecord(row.raw_data) && (isAllowedPaymentRecipient(String(row.raw_data.approved_recipient ?? '')) || row.raw_data.manual_payment_journey === true))
-    .map((row) => Number(row.invoice_id));
-  if (eligibleInvoiceIds.length === 0) return { enqueued: false, reason: 'not_due' };
-  caseQuery = caseQuery.in('invoice_id', eligibleInvoiceIds);
-  const { data: paymentCase, error: caseError } = await caseQuery.maybeSingle();
-  if (caseError) throw new Error(`Unable to inspect the payment schedule: ${caseError.message}`);
-  if (!paymentCase?.next_action_at) return { enqueued: false, reason: 'not_due' };
+  const paymentCase = await findDueCase(client, now, (raw) => isRecord(raw) && Boolean(raw.payment_test_cycle_id)
+    && (isAllowedPaymentRecipient(String(raw.approved_recipient ?? '')) || raw.manual_payment_journey === true));
+  if (!paymentCase) return { enqueued: false, reason: 'not_due' };
   const { data: invoice, error: invoiceError } = await client
     .from('invoices')
     .select('id,sap_billing_document,sold_to_customer_id,billing_document_date,creation_datetime')

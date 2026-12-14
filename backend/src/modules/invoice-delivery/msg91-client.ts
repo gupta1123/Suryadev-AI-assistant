@@ -227,6 +227,19 @@ export async function sendPaymentReminderTemplate(
   return sendTemplatePayload(buildMsg91PaymentReminderPayload(input), timeoutMs, beforeSend);
 }
 
+/** One message of a combined payment reminder. The caller builds the payload; `beforeSend` re-checks permission. */
+export async function sendCombinedReminderTemplate(
+  payload: Record<string, unknown>,
+  beforeSend: () => Promise<unknown>,
+  timeoutMs = 20_000,
+): Promise<Msg91SendResult> {
+  if (!env.MSG91_AUTHKEY || !digitsOnly(env.MSG91_INTEGRATED_NUMBER)) throw new Error('MSG91 is not configured');
+  if (!env.MSG91_SEND_ENABLED || !env.PAYMENT_FOLLOW_UP_SEND_ENABLED || !env.COMBINED_REMINDER_SEND_ENABLED) {
+    throw new Error('Combined reminder sending is disabled');
+  }
+  return sendTemplatePayload(payload, timeoutMs, beforeSend);
+}
+
 export async function sendHelpRequestAlertTemplate(
   input: Msg91HelpRequestAlertInput,
   beforeSend: () => Promise<unknown>,

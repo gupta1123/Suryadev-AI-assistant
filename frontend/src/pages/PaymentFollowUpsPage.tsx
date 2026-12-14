@@ -17,6 +17,7 @@ import { FilterBar, FilterSelect, humanize, matchesSearch } from '../components/
 import { Modal } from '../components/Modal';
 import { SidePanel } from '../components/SidePanel';
 import { formatDuration } from '../components/settings/duration';
+import { ReminderAlarmBanner } from '../components/ReminderAlarmBanner';
 import { PaginationControls, usePagination } from '../components/PaginationControls';
 import { StatusBadge } from '../components/StatusBadge';
 import { apiRequest } from '../lib/api';
@@ -305,6 +306,7 @@ export function PaymentFollowUpsPage({
         </>
       )}
     >
+      <ReminderAlarmBanner />
       {error && <div className="alert alert--error">{error}</div>}
 
       <section className="list-section">

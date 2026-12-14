@@ -5,6 +5,7 @@ import { updateSettingsSection } from '../../lib/settings-store.js';
 import { getSupabaseServerClient } from '../../lib/supabase.js';
 import { getCustomerSetting } from '../messaging/repository.js';
 import { auditUserId } from './settings.js';
+import { getCombinedSettings, isNeverRemind } from './combined-settings.js';
 
 // Who may receive payment reminders. Everything starts OFF. A customer must be turned on here before any
 // reminder can go to them, by hand or automatically; the master switch only decides whether due invoices of
@@ -62,8 +63,12 @@ export const REMINDERS_OFF = 'Payment reminders are off for this customer. Turn 
 
 /** Fails closed: if the switches cannot be read, nothing may be sent. */
 export async function assertRemindersOn(customerNumber: string): Promise<void> {
+  // The never-remind list covers per-invoice journeys too, not only combined statements.
+  if (isNeverRemind(customerNumber, (await getCombinedSettings()).excludedCustomers)) throw new HttpError(409, NEVER_REMIND);
   if (!(await getAutoSettings()).customers[customerNumber]) throw new HttpError(409, REMINDERS_OFF);
 }
+
+const NEVER_REMIND = 'This customer is on the never-remind list';
 
 /** True when the server itself is set up to send payment reminders (the same gate the Start journey button uses). */
 export function serverCanSendReminders(): boolean {
@@ -89,6 +94,7 @@ export async function saveAutoMaster(input: z.infer<typeof autoMasterSchema>, ac
 export async function setAutoCustomer(customerNumber: string, on: boolean, actor?: { id: string; username: string }): Promise<AutoSettings> {
   if (!/^[A-Za-z0-9]{1,20}$/.test(customerNumber)) throw new HttpError(400, 'Invalid customer number');
   if (on) {
+    if (isNeverRemind(customerNumber, (await getCombinedSettings()).excludedCustomers)) throw new HttpError(409, NEVER_REMIND);
     const setting = await getCustomerSetting(customerNumber);
     if (!setting?.enabled || !setting.approvedPhone || !setting.enabledAt) {
       throw new HttpError(409, 'Turn messaging on for this customer first. Only an enabled customer can receive payment reminders.');

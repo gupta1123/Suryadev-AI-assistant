@@ -5,6 +5,9 @@ import type { PaymentState } from './payment-status.js';
 import { balancesFor, readSapHeaders } from './sap-balance.js';
 import { holdPaymentCase, markPaymentCasePaid } from './repository.js';
 import { getReminderSettings } from './settings.js';
+import { serverCanSendCombined } from './combined-service.js';
+import { getCombinedSettings } from './combined-settings.js';
+import { allRows, rowsForIds } from '../../lib/all-rows.js';
 
 const AUTO_USER = 'automatic';
 const RUN_EVERY_MS = 60_000;
@@ -67,6 +70,9 @@ async function startedLastHour(): Promise<number> {
 export async function runAutoStart(): Promise<{ started: string[]; skipped: number }> {
   const settings = await getAutoSettings();
   if (!settings.enabled || Object.keys(settings.customers).length === 0 || !serverCanSendReminders()) return { started: [], skipped: 0 };
+  // With combined reminders on, turned-on customers get one statement instead; starting per-invoice journeys too would double up.
+  // Only when statements can really go: if the server side is switched off, per-invoice reminders carry on.
+  if (serverCanSendCombined() && (await getCombinedSettings()).enabled) return { started: [], skipped: 0 };
   const room = MAX_STARTS_PER_HOUR - await startedLastHour();
   if (room <= 0) { console.warn('Automatic payment reminders: hourly start limit reached'); return { started: [], skipped: 0 }; }
   const rows = await listEligiblePaymentInvoices();
@@ -105,18 +111,19 @@ async function noteWaiting(invoiceId: number, note: string | null): Promise<void
  */
 export async function syncJourneysWithSap(): Promise<{ cleared: number[]; held: number[] }> {
   const client = getSupabaseServerClient();
-  const cases = await client.from('payment_follow_up_cases').select('id,invoice_id,status').in('status', ['active', 'paused']);
-  if (cases.error) throw new Error('Unable to read running journeys');
-  if (!cases.data?.length) return { cleared: [], held: [] };
-  const invoiceIds = cases.data.map((row) => Number(row.invoice_id));
+  const cases = await allRows<{ id: number; invoice_id: number; status: string }>((from, to) => client.from('payment_follow_up_cases')
+    .select('id,invoice_id,status').in('status', ['active', 'paused']).order('id').range(from, to), 'Unable to read running journeys');
+  if (!cases.length) return { cleared: [], held: [] };
+  const invoiceIds = cases.map((row) => Number(row.invoice_id));
   const [receivables, invoices] = await Promise.all([
-    client.from('invoice_receivables').select('invoice_id,outstanding_amount,raw_data').in('invoice_id', invoiceIds),
-    client.from('invoices').select('id,sap_billing_document,customers!invoices_sold_to_customer_id_fkey(sap_customer_number)').in('id', invoiceIds),
+    rowsForIds<{ invoice_id: number; outstanding_amount: number; raw_data: unknown }>(invoiceIds, (chunk) => client.from('invoice_receivables')
+      .select('invoice_id,outstanding_amount,raw_data').in('invoice_id', chunk), 'Unable to read running journeys'),
+    rowsForIds<{ id: number }>(invoiceIds, (chunk) => client.from('invoices')
+      .select('id,sap_billing_document,customers!invoices_sold_to_customer_id_fkey(sap_customer_number)').in('id', chunk), 'Unable to read running journeys'),
   ]);
-  if (receivables.error || invoices.error) throw new Error('Unable to read running journeys');
-  const balanceRow = new Map((receivables.data ?? []).map((row) => [Number(row.invoice_id), row]));
-  const invoiceRow = new Map((invoices.data ?? []).map((row) => [Number(row.id), row as unknown as Row]));
-  const work = cases.data.filter((row) => {
+  const balanceRow = new Map(receivables.map((row) => [Number(row.invoice_id), row]));
+  const invoiceRow = new Map(invoices.map((row) => [Number(row.id), row as unknown as Row]));
+  const work = cases.filter((row) => {
     const data = (balanceRow.get(Number(row.invoice_id))?.raw_data ?? {}) as Row;
     return data.manual_payment_journey === true && !data.journey_hold && invoiceRow.has(Number(row.invoice_id));
   });

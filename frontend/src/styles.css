@@ -1857,3 +1857,8 @@ button.ov-row:hover { background: var(--st-soft); }
 .ec-row__main, .ec-row__side { display: grid; gap: 2px; min-width: 0; }
 .ec-row__main small { color: #71717a; font-size: .68rem; }
 .ec-row__side { justify-items: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ec-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.st-exclude { display: flex; gap: 8px; margin-top: 8px; }
+.st-exclude input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid #e2ddd4; border-radius: 8px; font-size: .78rem; }
+.st-confirm-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.st-confirm-inline p { flex-basis: 100%; margin: 0; }

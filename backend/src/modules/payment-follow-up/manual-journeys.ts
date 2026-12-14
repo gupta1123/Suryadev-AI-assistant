@@ -12,6 +12,7 @@ import { assertDocumentSendAllowed } from '../messaging/guard.js';
 import { getReminderSettings } from './settings.js';
 import { todayInIndia } from './policy.js';
 import { assertRemindersOn, getAutoSettings } from './auto-settings.js';
+import { getCombinedSettings } from './combined-settings.js';
 import { balancesFor, knownNotEligible, readInvoiceBalance, readSapHeaders, readSapItems, rememberNotEligible } from './sap-balance.js';
 import { isPaymentReminderTemplateApproved } from '../invoice-delivery/msg91-client.js';
 import { clearingLetter, paymentStateFromSap, sapFactsFromHeader, type PaymentState, type SapInvoiceFacts } from './payment-status.js';
@@ -206,6 +207,7 @@ export function clearEligiblePaymentCache() {
 
 export async function startManualPaymentJourney(number: string, input: z.infer<typeof startJourneySchema>, username: string) {
   if (env.PAYMENT_JOURNEY_MODE !== 'manual' || !isPaymentFollowUpSchedulerConfigured || !isMsg91Configured || !env.PAYMENT_FOLLOW_UP_ENABLED || !env.PAYMENT_FOLLOW_UP_SEND_ENABLED || !env.MSG91_SEND_ENABLED) throw new HttpError(409, 'Manual payment reminder sending is not enabled on the server');
+  if (env.COMBINED_REMINDER_SEND_ENABLED && (await getCombinedSettings()).enabled) throw new HttpError(409, 'Combined reminders are on, so separate reminders per invoice cannot be started. Turn them off in Settings first.');
   if (!await isPaymentReminderTemplateApproved()) throw new HttpError(409, 'The WhatsApp payment-reminder template is not approved for the current sender');
   const delivery = await getSupabaseServerClient().from('invoices')
     .select('id,communication_jobs!communication_jobs_primary_invoice_id_fkey(job_type,status,messages(status))')
