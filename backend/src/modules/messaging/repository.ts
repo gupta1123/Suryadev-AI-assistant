@@ -65,13 +65,22 @@ export async function getCustomerSetting(
   return data ? toSetting(data as SettingRow) : null;
 }
 
+// The database returns at most 1,000 rows per request, so this reads page by page. A partial list would
+// silently treat the remaining customers as not enabled and their documents would not be sent.
+const SETTINGS_PAGE = 1000;
 export async function listCustomerSettings(): Promise<CustomerMessagingSetting[]> {
-  const { data, error } = await getSupabaseServerClient()
-    .from('customer_messaging_settings')
-    .select(SETTING_COLUMNS)
-    .order('sap_customer_number');
-  if (error) throw new Error(`Unable to list customer messaging settings: ${error.message}`);
-  return (data as SettingRow[] | null ?? []).map(toSetting);
+  const rows: SettingRow[] = [];
+  for (let offset = 0; ; offset += SETTINGS_PAGE) {
+    const { data, error } = await getSupabaseServerClient()
+      .from('customer_messaging_settings')
+      .select(SETTING_COLUMNS)
+      .order('sap_customer_number')
+      .range(offset, offset + SETTINGS_PAGE - 1);
+    if (error) throw new Error(`Unable to list customer messaging settings: ${error.message}`);
+    rows.push(...(data as SettingRow[] | null ?? []));
+    if ((data?.length ?? 0) < SETTINGS_PAGE) break;
+  }
+  return rows.map(toSetting);
 }
 
 export async function getInternalRecipient(phone: string): Promise<InternalRecipient | null> {
