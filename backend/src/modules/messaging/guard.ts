@@ -55,6 +55,8 @@ export async function assertDocumentSendAllowed(input: {
   recipient: string;
   documentCreatedAt: string | null;
   documentDate: string | null;
+  /** Only for a confirmed activation catch-up; see evaluateDocumentSend. */
+  backfill?: boolean;
 }): Promise<'customer' | 'internal'> {
   const recipient = digitsOnly(input.recipient);
   const livePhone = isDashboardCustomerApprovalEnabled() && input.source === 'sap'

@@ -70,6 +70,16 @@ const send = (
   });
 
 describe('document send approval', () => {
+  it('lets a confirmed catch-up send an invoice from before the cutoff and before enabling, and nothing else changes', () => {
+    const dashboard = ceilings({ dashboardApprovals: true, customers: new Set(), phones: new Set() });
+    const old = { documentCreatedAt: '2025-05-01T05:00:00.000Z', documentDate: '2025-05-01' };
+    assert.equal(send(old, dashboard).allowed, false);
+    assert.equal(send({ ...old, backfill: true }, dashboard).allowed, true);
+    assert.equal(send({ ...old, backfill: true, recipient: TEAM }, dashboard).allowed, false, 'only the approved phone');
+    assert.equal(send({ ...old, backfill: true, setting: setting({ enabled: false }) }, dashboard).allowed, false, 'only an enabled customer');
+    assert.equal(send({ ...old, backfill: true, setting: null }, dashboard).allowed, false, 'only an approved customer');
+  });
+
   it('permits only the exact saved SAP phone in dashboard mode, not arbitrary recipients', () => {
     const dashboard = ceilings({ dashboardApprovals: true, customers: new Set(), phones: new Set() });
     assert.equal(send({}, dashboard).allowed, true);

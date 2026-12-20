@@ -6,9 +6,10 @@ import { isWhatsappTemplateApproved, sendCombinedReminderTemplate } from '../inv
 import { resolveManagerCopyRecipients } from '../messaging/guard.js';
 import { evaluateLivePhone } from '../messaging/policy.js';
 import { getCustomerSetting } from '../messaging/repository.js';
+import { activationInvoicesPending } from './activation-guard.js';
 import { getAutoSettings, serverCanSendReminders } from './auto-settings.js';
 import { applyUnmatched, indiaDayNumber, inSendingWindow, isDue, stillToRemind } from './combined-dues.js';
-import { buildMsg91CombinedReminderPayload, COMBINED_LINES_PER_MESSAGE, planCombinedReminders, templateNameFor, type CombinedMessage, type CombinedPlan } from './combined-reminder.js';
+import { buildMsg91CombinedReminderPayload, COMBINED_LINES_PER_MESSAGE, planCombinedReminders, templateNameFor, type CombinedInvoice, type CombinedMessage, type CombinedPlan } from './combined-reminder.js';
 import { getCombinedSettings, isNeverRemind, saveCombinedSettings } from './combined-settings.js';
 import { todayInIndia } from './policy.js';
 import { readCustomerOverdue } from './sap-open-invoices.js';
@@ -110,6 +111,8 @@ async function approvedRecipient(customerNumber: string): Promise<string> {
 }
 
 export type CustomerStatement = CombinedPlan & {
+  /** The invoices the statement lists, oldest first. */
+  invoices: CombinedInvoice[];
   customerNumber: string;
   customerName: string;
   /** Why nothing would go to this customer right now, or null. Turned-off switches are reported separately. */
@@ -144,7 +147,7 @@ export async function buildStatement(customerNumber: string, options: { ignoreCy
     : finished ? `Already reminded ${timing.maximumReminders} times; the team should follow up` : matched.holdReason;
   const plan = planCombinedReminders({ customerName, invoices: blocked ? [] : invoices, today: todayInIndia() });
   const holdReason = blocked ?? (plan.messages.length === 0 ? 'No overdue invoice needs a reminder' : null);
-  return { ...plan, customerNumber, customerName, holdReason, excluded, remindersOn: Boolean(auto.customers[customerNumber]), unmatched: overdue.unmatched };
+  return { ...plan, invoices: blocked ? [] : [...invoices].sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.invoiceNumber.localeCompare(b.invoiceNumber)), customerNumber, customerName, holdReason, excluded, remindersOn: Boolean(auto.customers[customerNumber]), unmatched: overdue.unmatched };
 }
 
 /** The statement as the screen shows it, with anything about the phone that would stop it. */
@@ -197,6 +200,7 @@ export type SendResult = { sent: number; reason: string | null; providerFailed?:
 /** Sends one customer's statement if it is due, or finishes today's round if it was interrupted. */
 export async function sendStatement(customerNumber: string): Promise<SendResult> {
   const phone = await assertMaySend(customerNumber);
+  if (await activationInvoicesPending(customerNumber)) return { sent: 0, reason: 'Waiting for the first invoices to finish sending' };
   const [auto, timing, past] = await Promise.all([getAutoSettings(), getReminderSettings(), readRows({ customerNumber })]);
   const now = Date.now();
   // A message left "being sent" by a restart may have gone, so it is never sent again.

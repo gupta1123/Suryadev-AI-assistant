@@ -78,6 +78,8 @@ export function evaluateDocumentSend(
     documentDate: string | null;
     setting: CustomerMessagingSetting | null;
     internal: InternalRecipient | null;
+    /** A user-confirmed catch-up send of an older invoice: the date rules are skipped, every other rule still applies. */
+    backfill?: boolean;
   },
 ): Decision {
   const test = ceilings.mode === 'test';
@@ -90,7 +92,7 @@ export function evaluateDocumentSend(
   }
   const customerApproval = evaluateCustomerMessaging(ceilings, input.customerNumber, input.setting);
   if (!customerApproval.allowed) return customerApproval;
-  const dateRefusal = documentDateBlocker(input, input.setting?.enabledAt);
+  const dateRefusal = input.backfill ? null : documentDateBlocker(input, input.setting?.enabledAt);
   if (dateRefusal) return deny(dateRefusal);
 
   const internalApproved = Boolean(input.internal?.allowSimulator) &&
@@ -110,7 +112,7 @@ export function evaluateDocumentSend(
   if (recipient === digits(setting.approvedPhone)) {
     const created = input.documentCreatedAt ? Date.parse(input.documentCreatedAt) : NaN;
     const enabledAt = Date.parse(setting.enabledAt);
-    if (!Number.isFinite(created) || !Number.isFinite(enabledAt) || created < enabledAt) {
+    if (!input.backfill && (!Number.isFinite(created) || !Number.isFinite(enabledAt) || created < enabledAt)) {
       return deny(CREATED_BEFORE_ENABLED);
     }
     return { allowed: true, route: 'customer' };

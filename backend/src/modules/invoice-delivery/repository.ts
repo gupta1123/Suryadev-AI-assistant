@@ -78,9 +78,11 @@ export async function persistInvoiceAndEnqueue(
     jobType?: 'invoice_delivery' | 'manual_resend';
     idempotencyKey?: string;
     metadata?: Record<string, unknown>;
+    /** A confirmed activation catch-up of an older invoice: the date rules are skipped here and at send time. */
+    backfill?: boolean;
   },
 ): Promise<PersistedDelivery> {
-  const dateRefusal = documentDateBlocker({ documentDate: candidate.billingDocumentDate, documentCreatedAt: candidate.creationDateTime });
+  const dateRefusal = options.backfill ? null : documentDateBlocker({ documentDate: candidate.billingDocumentDate, documentCreatedAt: candidate.creationDateTime });
   if (dateRefusal) throw new HttpError(409, dateRefusal);
   if (env.TMT_MATERIAL_CONTROL_MODE === 'dashboard') {
     const materialRefusal = await tmtMaterialBlocker(candidate.items);

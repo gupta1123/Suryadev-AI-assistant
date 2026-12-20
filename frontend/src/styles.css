@@ -1862,3 +1862,8 @@ button.ov-row:hover { background: var(--st-soft); }
 .st-exclude input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid #e2ddd4; border-radius: 8px; font-size: .78rem; }
 .st-confirm-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .st-confirm-inline p { flex-basis: 100%; margin: 0; }
+
+/* The invoices that go out first when a customer's reminders are switched on: highlighted so the count is not missed. */
+.st-attention { margin: 12px 0; padding: 12px 14px; border: 1px solid #fdba74; border-left: 4px solid #ea580c; border-radius: 8px; background: #fff7ed; }
+.st-attention h4 { margin: 0 0 6px; color: #9a3412; }
+.st-attention p { margin: 4px 0; }

@@ -2,7 +2,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import { formatCurrency, formatDate, formatPhone, toMessage } from '../../lib/format';
-import type { AutoPreview, AutoReminderState, CombinedPreview, CombinedSettings } from '../../types';
+import type { ActivationPreview, AutoPreview, AutoReminderState, CombinedPreview, CombinedSettings } from '../../types';
 import { Modal } from '../Modal';
 import { formatDuration } from './duration';
 import { Card, LiveNote, Pill, Skeleton, SwitchRow } from './ui';
@@ -151,6 +151,7 @@ export function AutoReminderConfirm({ customerNumber, customerName, onBack, onDo
   const [saveError, setSaveError] = useState('');
   const [combinedOn, setCombinedOn] = useState<boolean | null>(null);
   const [statement, setStatement] = useState<CombinedPreview | null>(null);
+  const [activation, setActivation] = useState<ActivationPreview | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -158,7 +159,8 @@ export function AutoReminderConfirm({ customerNumber, customerName, onBack, onDo
     apiRequest<CombinedSettings>('/payment-follow-up/combined/settings')
       .then(async (value) => {
         const found = value.enabled ? await apiRequest<CombinedPreview>(`/payment-follow-up/customers/${encodeURIComponent(customerNumber)}/combined-preview`) : null;
-        if (current) { setStatement(found); setCombinedOn(value.enabled); }
+        const first = value.enabled ? await apiRequest<ActivationPreview>(`/payment-follow-up/customers/${encodeURIComponent(customerNumber)}/activation-preview`) : null;
+        if (current) { setStatement(found); setActivation(first); setCombinedOn(value.enabled); }
       })
       .catch((failure) => { if (current) setError(toMessage(failure)); });
     apiRequest<AutoPreview>(`/payment-follow-up/auto/preview/${encodeURIComponent(customerNumber)}`)
@@ -172,8 +174,13 @@ export function AutoReminderConfirm({ customerNumber, customerName, onBack, onDo
   async function apply() {
     setBusy(true); setSaveError('');
     try {
-      await apiRequest(`/payment-follow-up/auto/customers/${encodeURIComponent(customerNumber)}`, { method: 'PUT', body: JSON.stringify({ enabled: !turningOff }) });
-      await onDone(turningOff ? 'Payment reminders are off for this customer.' : 'Payment reminders are on for this customer.');
+      await apiRequest(`/payment-follow-up/auto/customers/${encodeURIComponent(customerNumber)}`, { method: 'PUT', body: JSON.stringify({ enabled: !turningOff, ...(!turningOff && combinedOn ? { confirmInvoices: (activation?.toSend ?? []).map((item) => item.invoiceNumber) } : {}) }) })
+        .then(async (result) => {
+          const failed = (result as { invoicesFailed?: Array<{ invoiceNumber: string }> } | null)?.invoicesFailed ?? [];
+          const queued = (result as { invoicesQueued?: number } | null)?.invoicesQueued ?? 0;
+          await onDone(turningOff ? 'Payment reminders are off for this customer.'
+            : `Payment reminders are on. ${queued} ${queued === 1 ? 'invoice is' : 'invoices are'} being sent first${failed.length ? `; ${failed.length} could not be queued (${failed.slice(0, 5).map((item) => item.invoiceNumber).join(', ')}${failed.length > 5 ? '…' : ''})` : ''}.`);
+        });
     } catch (failure) { setSaveError(toMessage(failure)); } finally { setBusy(false); }
   }
 
@@ -190,11 +197,22 @@ export function AutoReminderConfirm({ customerNumber, customerName, onBack, onDo
       {preview && !turningOff && combinedOn && statement && <>
         <h3 className="st-confirm__title">Turn on payment reminders for {customerName}?</h3>
         <p>Reminders go to <strong className="mono">{preview.toLast4 ? `•••• ${preview.toLast4}` : formatPhone(null)}</strong>. Combined reminders are on, so a statement of all overdue invoices is sent by itself, between 10 am and 7 pm.</p>
+        {activation && !activation.holdReason && (activation.toSend.length > 0 || activation.alreadySent.length > 0) && <div className="st-attention" role="note">
+          <h4>{activation.toSend.length === 0 ? 'No invoice needs sending first' : `${activation.toSend.length} ${activation.toSend.length === 1 ? 'invoice' : 'invoices'} will be sent first`}</h4>
+          {activation.toSend.length > 0 && <>
+            <p>These were never delivered on WhatsApp by this app, so each goes as a PDF before the statement. The sales manager is not copied.</p>
+            <ul className="sp-list">
+              {activation.toSend.slice(0, SHOWN).map((item) => <li key={item.invoiceNumber}><span><strong>{item.invoiceNumber}</strong><small>Dated {formatDate(item.invoiceDate)} · due {formatDate(item.dueDate)}</small></span><span className="sp-state">{formatCurrency(item.amount, 'INR')}</span></li>)}
+              {activation.toSend.length > SHOWN && <li><span>and {activation.toSend.length - SHOWN} more</span></li>}
+            </ul>
+          </>}
+          {activation.alreadySent.length > 0 && <p className="st-hint">{activation.alreadySent.length} {activation.alreadySent.length === 1 ? 'invoice was' : 'invoices were'} delivered earlier and {activation.alreadySent.length === 1 ? 'is' : 'are'} not sent again. {activation.alreadySent.length === 1 ? 'It is' : 'They are'} still in the statement.</p>}
+        </div>}
         {statement.messages.length > 0
           ? <h4>{statement.messages.length} {statement.messages.length === 1 ? 'message' : 'messages'} each time · {statement.included} {statement.included === 1 ? 'invoice' : 'invoices'} · {statement.totalDue}</h4>
           : <h4>Nothing would be sent right now{statement.holdReason ? `: ${statement.holdReason}` : ''}</h4>}
         <p className="st-hint">Repeats every {formatDuration(preview.timing.repeatDelaySeconds)}, at most once a day, up to {preview.timing.maximum} times for this customer.</p>
-        {statement.messages.length > 0 && <label className="st-approval-check"><input type="checkbox" checked={checked} disabled={busy} onChange={(event) => setChecked(event.target.checked)} /> I understand the customer gets {statement.messages.length} {statement.messages.length === 1 ? 'message' : 'messages'} each time.</label>}
+        {statement.messages.length > 0 && <label className="st-approval-check"><input type="checkbox" checked={checked} disabled={busy} onChange={(event) => setChecked(event.target.checked)} /> I understand the customer gets {activation?.toSend.length ? `${activation.toSend.length} ${activation.toSend.length === 1 ? 'invoice' : 'invoices'} now, then ` : ''}{statement.messages.length} {statement.messages.length === 1 ? 'statement message' : 'statement messages'} each time.</label>}
       </>}
       {preview && !turningOff && combinedOn === false && <>
         <h3 className="st-confirm__title">Turn on payment reminders for {customerName}?</h3>

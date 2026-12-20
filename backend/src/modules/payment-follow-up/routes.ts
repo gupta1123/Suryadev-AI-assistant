@@ -35,6 +35,7 @@ import { combinedTemplatesProblem, previewStatement, resetCombinedSkips, serverC
 import { combinedChangeSchema, getCombinedSettings, saveCombinedSettings } from './combined-settings.js';
 import { autoMasterSchema, getAutoSettings, saveAutoMaster, serverCanSendReminders, setAutoCustomer } from './auto-settings.js';
 import { previewAutoStart } from './automation.js';
+import { activateCustomer, activationApplies, previewActivation } from './activation.js';
 import { clearEligiblePaymentCache, listEligiblePaymentInvoices, sendManualRemindersNow, sendNowSchema, startJourneySchema, startManualPaymentJourney } from './manual-journeys.js';
 import { reminderAlarm } from './reminder-alarm.js';
 
@@ -178,12 +179,25 @@ paymentFollowUpRouter.put('/auto', asyncHandler(async (request: AuthenticatedReq
 paymentFollowUpRouter.get('/auto/preview/:customerNumber', asyncHandler(async (request, response) => {
   response.json({ data: await previewAutoStart(customerNumberSchema.parse(request.params.customerNumber)) });
 }));
+// Read-only: the invoices and statement that switching this customer on would send. Nothing is sent or stored.
+paymentFollowUpRouter.get('/customers/:customerNumber/activation-preview', asyncHandler(async (request, response) => {
+  response.json({ data: await previewActivation(customerNumberSchema.parse(request.params.customerNumber)) });
+}));
 paymentFollowUpRouter.put('/auto/customers/:customerNumber', asyncHandler(async (request: AuthenticatedRequest, response) => {
-  const body = z.object({ enabled: z.boolean() }).strict().parse(request.body ?? {});
-  const saved = await setAutoCustomer(customerNumberSchema.parse(request.params.customerNumber), body.enabled, actorOf(request));
+  const body = z.object({ enabled: z.boolean(), confirmInvoices: z.array(z.string().regex(/^[a-zA-Z0-9-]{1,35}$/)).max(2000).optional() }).strict().parse(request.body ?? {});
+  const customerNumber = customerNumberSchema.parse(request.params.customerNumber);
+  let sending: Awaited<ReturnType<typeof activateCustomer>> | null = null;
+  if (body.enabled && await activationApplies()) {
+    // With combined reminders live, switching on sends invoices and a statement, so the person must have confirmed the list.
+    if (!body.confirmInvoices) throw new HttpError(409, 'Review what will be sent and confirm it before switching this customer on.');
+    sending = await activateCustomer(customerNumber, body.confirmInvoices, actorOf(request));
+  } else {
+    await setAutoCustomer(customerNumber, body.enabled, actorOf(request));
+  }
+  const saved = await getAutoSettings();
   // The eligible list says who is turned on, so an older copy must not be shown.
   clearEligiblePaymentCache();
-  response.json({ data: { enabled: saved.enabled, goLiveDate: saved.goLiveDate, customers: Object.keys(saved.customers) } });
+  response.json({ data: { enabled: saved.enabled, goLiveDate: saved.goLiveDate, customers: Object.keys(saved.customers), invoicesQueued: sending?.queued.length ?? 0, invoicesFailed: sending?.failed ?? [] } });
 }));
 paymentFollowUpRouter.post('/cases/:caseId/stop', asyncHandler(async (request: AuthenticatedRequest, response) => {
   const caseId = caseIdSchema.parse(request.params.caseId);

@@ -18,6 +18,7 @@ import {
 import { formatInvoiceAmount, formatInvoiceDate } from './policy.js';
 import { assertDocumentSendAllowed, jobSource } from '../messaging/guard.js';
 import { assertInvoiceTmtAllowed } from '../messaging/tmt-materials.js';
+import { assertActivationInvoiceStillDue } from '../payment-follow-up/activation-guard.js';
 import { getBillingDocumentDefinition } from './document-policy.js';
 import {
   claimNextDeliveryJob,
@@ -94,13 +95,18 @@ async function processClaimedJob(job: Awaited<ReturnType<typeof claimNextDeliver
     throw new Error('Delivery worker refused a recipient outside the test allowlist');
   }
   // Check before preparing anything, then again at the HTTP dispatch boundary.
+  // A catch-up send of an older invoice, confirmed by a person when switching the customer's reminders on. It skips only
+  // the date rules, and only while the customer is still switched on and SAP still shows the invoice due and unpaid.
+  const backfill = context.metadata.activation_backfill === true;
   const assertApproved = async () => {
+    if (backfill) await assertActivationInvoiceStillDue(context.customer.sap_customer_number, context.invoice.sap_billing_document);
     await assertDocumentSendAllowed({
       source: jobSource(context.metadata),
       customerNumber: context.customer.sap_customer_number,
       recipient,
       documentCreatedAt: context.invoice.creation_datetime,
       documentDate: context.invoice.billing_document_date,
+      ...(backfill ? { backfill: true } : {}),
     });
     await assertInvoiceTmtAllowed(context.invoice.id);
   };
@@ -139,7 +145,8 @@ async function processClaimedJob(job: Awaited<ReturnType<typeof claimNextDeliver
     teamName: env.MSG91_TEMPLATE_TEAM_NAME,
   };
   const payload = buildMsg91InvoicePayload(templateInput);
-  await enqueueMarketingCopy(context.id, payload, context.customer.sap_customer_number);
+  // The sales manager is not copied on catch-up sends of older invoices.
+  if (context.metadata.skip_manager_copy !== true) await enqueueMarketingCopy(context.id, payload, context.customer.sap_customer_number);
   const attempt = await startMessageAttempt(
     context,
     message.id,

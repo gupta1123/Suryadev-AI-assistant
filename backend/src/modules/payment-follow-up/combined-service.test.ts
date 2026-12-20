@@ -8,10 +8,11 @@ Object.assign(process.env, {
   SAP_API_BASE_URL: 'http://127.0.0.1:2/sap/opu/odata/sap', SAP_API_USERNAME: 'fake', SAP_API_PASSWORD: 'fake', SAP_EXPECTED_HOST: '127.0.0.1',
   WHATSAPP_TEST_RECIPIENTS: '917019339764', PAYMENT_TEST_RECIPIENTS: '917019339764', PAYMENT_RECEIVABLE_SOURCE: 'test_fixture',
   PAYMENT_JOURNEY_MODE: 'manual', PAYMENT_FOLLOW_UP_ENABLED: 'true', PAYMENT_FOLLOW_UP_SEND_ENABLED: 'true',
-  MSG91_SEND_ENABLED: 'true', MSG91_AUTHKEY: 'fake', MSG91_INTEGRATED_NUMBER: '910000000000', COMBINED_REMINDER_SEND_ENABLED: 'true',
+  MSG91_SEND_ENABLED: 'true', MSG91_AUTHKEY: 'fake', MSG91_INTEGRATED_NUMBER: '910000000000', COMBINED_REMINDER_SEND_ENABLED: 'true', COMBINED_TEMPLATE_SET: 'v3',
 });
 const { sendStatement, buildStatement, runCombinedRemindersIfDue, resetCombinedSkips, serverCanSendCombined } = await import('./combined-service.js');
 const { assertRemindersOn } = await import('./auto-settings.js');
+const { previewActivation, activateCustomer } = await import('./activation.js');
 const { saveCombinedSettings } = await import('./combined-settings.js');
 
 type Row = Record<string, any>;
@@ -42,7 +43,7 @@ function world(t: TestContext, options: Options = {}) {
     system_settings: [{ id: 1, settings, updated_at: '2026-12-01T00:00:00.000Z' }],
     customer_messaging_settings: customers.map((id) => ({ sap_customer_number: id, enabled: true, approved_phone: '917019339764', enabled_at: '2026-01-01T00:00:00.000Z' })),
     combined_reminder_sends: [...(options.sends ?? [])],
-    customer_contacts: [], invoices: [], payment_follow_up_cases: [], invoice_receivables: [], audit_logs: [],
+    customer_contacts: [], invoices: [], payment_follow_up_cases: [], invoice_receivables: [], audit_logs: [], communication_jobs: [],
     ...options.tables,
   };
   const matches = (row: Row, url: URL) => [...url.searchParams].every(([key, raw]) => {
@@ -70,7 +71,7 @@ function world(t: TestContext, options: Options = {}) {
       const template = JSON.parse(String(init?.body)).payload.template;
       const target = template.to_and_components[0];
       const blanks = Object.values(target.components as Record<string, { value: string }>).map((item) => item.value);
-      messages.push({ name: template.name, to: target.to[0], customer: blanks[2]!.split(' ')[1]!.slice(0, 6), blanks });
+      messages.push({ name: template.name, to: target.to[0], customer: blanks[2]!.slice(0, 6), blanks });
       options.onMessage?.(messages.length);
       return options.msg91?.() ?? Response.json({ status: 'success', hasError: false, data: 'ok', request_id: 'r1' });
     }
@@ -124,7 +125,7 @@ it('sends 8 + 5 to the approved number, once that day, and again the next day', 
   const w = world(t);
   assert.deepEqual(await sendStatement('510001'), { sent: 2, reason: null });
   assert.deepEqual(w.messages.map((message) => [message.name, message.to, message.blanks.length]), [
-    ['payment_summary_v1_n08', '917019339764', 10], ['payment_summary_v1_n05', '917019339764', 7]]);
+    ['payment_summary_v3_n08', '917019339764', 34], ['payment_summary_v3_n05', '917019339764', 22]]);
   assert.equal(w.messages[0]!.blanks[1], '₹13,000');
   assert.deepEqual(w.statuses(), ['accepted', 'accepted']);
   t.mock.timers.setTime(MORNING + 3_600_000);
@@ -200,7 +201,7 @@ it('finishes only the unsent part if it was switched off part way and on again t
   assert.deepEqual(w.statuses(), ['accepted', 'pending']);
   w.settings().combined_reminders.enabled = true;
   assert.equal((await sendStatement('510001')).sent, 1);
-  assert.deepEqual(w.messages.map((message) => message.name), ['payment_summary_v1_n08', 'payment_summary_v1_n05']);
+  assert.deepEqual(w.messages.map((message) => message.name), ['payment_summary_v3_n08', 'payment_summary_v3_n05']);
   assert.deepEqual(w.statuses(), ['accepted', 'accepted']);
 });
 
@@ -286,4 +287,44 @@ it('warns about late reminders and customers who were not reminded', async (t) =
   assert.match((await reminderAlarm()).warnings.join(), /not happened/);
   w.settings().combined_reminders.enabled = false;
   assert.deepEqual((await reminderAlarm()).warnings, []);
+});
+
+const delivered = (number: string) => ({ sap_billing_document: number, communication_jobs: [{ job_type: 'invoice_delivery', status: 'completed', messages: [{ status: 'delivered' }] }] });
+
+it('before switching on, splits the invoices into those to send and those already delivered, and sends nothing', async (t) => {
+  const w = world(t, { customerOn: false, invoices: 3, tables: { invoices: [delivered('5100010002')] } });
+  const preview = await previewActivation('510001');
+  assert.deepEqual(preview.toSend.map((invoice) => invoice.invoiceNumber), ['5100010001', '5100010003']);
+  assert.deepEqual(preview.alreadySent.map((invoice) => invoice.invoiceNumber), ['5100010002']);
+  assert.deepEqual(preview.statement, { messages: 1, invoices: 3, totalDue: '₹3,000' });
+  assert.equal(w.messages.length, 0);
+  assert.equal(Object.keys(w.settings().auto_payment_reminders.customers).length, 0);
+});
+
+it('a confirmed list that no longer matches switches nothing on and sends nothing', async (t) => {
+  const w = world(t, { customerOn: false, invoices: 3 });
+  await assert.rejects(activateCustomer('510001', ['5100010001']), /has changed since you looked/);
+  await assert.rejects(activateCustomer('510001', []), /has changed since you looked/);
+  assert.equal(Object.keys(w.settings().auto_payment_reminders.customers).length, 0);
+  assert.equal(w.messages.length, 0);
+});
+
+it('a customer who is already on cannot be switched on again, which would restart their count', async (t) => {
+  world(t, { invoices: 3 });
+  await assert.rejects(activateCustomer('510001', ['5100010001', '5100010002', '5100010003']), /already on/);
+});
+
+it('a customer held for unmatched money has nothing to send, so nothing is confirmed or queued', async (t) => {
+  world(t, { customerOn: false, invoices: 3, unmatched: 5000 });
+  const preview = await previewActivation('510001');
+  assert.match(preview.holdReason ?? '', /not yet matched/);
+  assert.deepEqual([preview.toSend.length, preview.alreadySent.length], [0, 0]);
+});
+
+it('the statement waits while the first invoices are still going out, then follows', async (t) => {
+  const w = world(t, { tables: { communication_jobs: [{ id: 1, status: 'queued', created_at: new Date(MORNING).toISOString(), 'metadata->>activation_customer': '510001' }] } });
+  assert.deepEqual(await sendStatement('510001'), { sent: 0, reason: 'Waiting for the first invoices to finish sending' });
+  assert.equal(w.messages.length, 0);
+  w.db.communication_jobs![0]!.status = 'completed';
+  assert.equal((await sendStatement('510001')).sent, 2);
 });

@@ -532,6 +532,13 @@ export type AutoPreview = {
 
 export type EligibleManagers = { enabled: boolean; last4: string[]; numbers: string[]; reason: string | null };
 
+export type ActivationInvoice = { invoiceNumber: string; amount: number; invoiceDate: string; dueDate: string };
+export type ActivationPreview = {
+  customerNumber: string; customerName: string; toLast4: string | null; holdReason: string | null;
+  toSend: ActivationInvoice[]; alreadySent: ActivationInvoice[];
+  statement: { messages: number; invoices: number; totalDue: string };
+};
+
 export type CombinedPreview = {
   customerNumber: string;
   customerName: string;
