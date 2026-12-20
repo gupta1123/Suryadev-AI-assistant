@@ -212,6 +212,14 @@ export function AutoReminderConfirm({ customerNumber, customerName, onBack, onDo
           ? <h4>{statement.messages.length} {statement.messages.length === 1 ? 'message' : 'messages'} each time · {statement.included} {statement.included === 1 ? 'invoice' : 'invoices'} · {statement.totalDue}</h4>
           : <h4>Nothing would be sent right now{statement.holdReason ? `: ${statement.holdReason}` : ''}</h4>}
         <p className="st-hint">Repeats every {formatDuration(preview.timing.repeatDelaySeconds)}, at most once a day, up to {preview.timing.maximum} times for this customer.</p>
+        {statement.messages.length > 0 && <details className="st-details st-details--inline" open>
+          <summary>{statement.messages.length === 1 ? 'The message the customer will get' : `The ${statement.messages.length} messages the customer will get`}</summary>
+          {statement.messages.map((message) => <div key={message.part}>
+            {statement.messages.length > 1 && <p className="ep-label">Message {message.part} of {message.of}</p>}
+            <div className="ep-message ec-text">{message.text}</div>
+          </div>)}
+          <p className="st-hint">The numbers shown are read from SAP just now. The wording is what is sent.</p>
+        </details>}
         {statement.messages.length > 0 && <label className="st-approval-check"><input type="checkbox" checked={checked} disabled={busy} onChange={(event) => setChecked(event.target.checked)} /> I understand the customer gets {activation?.toSend.length ? `${activation.toSend.length} ${activation.toSend.length === 1 ? 'invoice' : 'invoices'} now, then ` : ''}{statement.messages.length} {statement.messages.length === 1 ? 'statement message' : 'statement messages'} each time.</label>}
       </>}
       {preview && !turningOff && combinedOn === false && <>
