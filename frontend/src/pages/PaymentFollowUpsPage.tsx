@@ -51,6 +51,13 @@ const START_OPTIONS = [
   { value: 'held', label: 'On hold' },
   { value: 'off', label: 'Reminders off' },
 ];
+const MATCH_OPTIONS = [
+  { value: 'matched', label: 'Matched' },
+  { value: 'unmatched', label: 'Not matched' },
+];
+// SAP's hold notes say so when money received from the customer is not yet linked to an invoice.
+const UNMATCHED_NOTE = /not yet matched|not linked to an invoice|could not be matched/i;
+const isUnmatched = (item: { hold: string | null }) => Boolean(item.hold && UNMATCHED_NOTE.test(item.hold));
 const REMINDERS_ON_OPTIONS = [
   { value: 'on', label: 'On' },
   { value: 'off', label: 'Off' },
@@ -144,6 +151,7 @@ export function PaymentFollowUpsPage({
   const [amountBand, setAmountBand] = useState('');
   const [remindersFilter, setRemindersFilter] = useState('');
   const [startFilter, setStartFilter] = useState('');
+  const [matchFilter, setMatchFilter] = useState('');
   const [sort, setSort] = useState<Sort>(DEFAULT_SORT);
   const [bucket, setBucket] = useState<Bucket>('journey');
   const [demoOpen, setDemoOpen] = useState(false);
@@ -227,6 +235,7 @@ export function PaymentFollowUpsPage({
     (!eligiblePayment || item.payment === eligiblePayment)
     && overdueMatches(overdue, item.dueDate)
     && amountMatches(amountBand, item.amount)
+    && (!matchFilter || (matchFilter === 'unmatched') === isUnmatched(item))
     && (!remindersFilter || (remindersFilter === 'on') === item.remindersOn)
     && (!startFilter || (startFilter === 'ready' ? item.remindersOn && !item.hold : startFilter === 'held' ? Boolean(item.hold) : !item.remindersOn && !item.hold))
     && matchesSearch(search, item.customerName, item.customerNumber, item.invoiceNumber)), sort, (item, key) => {
@@ -235,7 +244,7 @@ export function PaymentFollowUpsPage({
     if (key === 'amount') return item.amount;
     if (key === 'due') return timeOf(item.dueDate);
     return null;
-  }), [eligible, search, eligiblePayment, overdue, amountBand, remindersFilter, startFilter, sort]);
+  }), [eligible, search, eligiblePayment, overdue, amountBand, remindersFilter, startFilter, matchFilter, sort]);
   const customerGroups = useMemo(() => sortRows(groupByCustomer(eligibleFiltered), sort, (group, key) => {
     if (key === 'customer') return group.customerName.toLowerCase();
     if (key === 'invoice') return group.invoices.length;
@@ -255,10 +264,10 @@ export function PaymentFollowUpsPage({
   }), [searched, bucket, sort]);
   const totalDue = filtered.reduce((sum, item) => sum + (isSettled(item) ? 0 : Number(item.receivable?.outstanding_amount ?? 0)), 0);
   const dueCurrency = filtered.find((item) => item.receivable)?.receivable?.currency ?? 'INR';
-  const filtersActive = Boolean(search || overdue || amountBand || (bucket !== 'eligible' && (reminder || paymentStatus)) || (bucket === 'eligible' && (eligiblePayment || remindersFilter || startFilter)));
+  const filtersActive = Boolean(search || overdue || amountBand || (bucket !== 'eligible' && (reminder || paymentStatus)) || (bucket === 'eligible' && (eligiblePayment || remindersFilter || startFilter || matchFilter)));
   const pagination = usePagination(filtered, 'payment-cases', `${search}|${reminder}|${paymentStatus}|${bucket}|${overdue}|${amountBand}|${sort.key}${sort.dir}`);
-  const eligiblePagination = usePagination(eligibleFiltered, 'payment-eligible', `${search}|${eligiblePayment}|${overdue}|${amountBand}|${remindersFilter}|${startFilter}|${sort.key}${sort.dir}`);
-  const customerPagination = usePagination(customerGroups, 'payment-eligible-customers', `${search}|${eligiblePayment}|${overdue}|${amountBand}|${remindersFilter}|${startFilter}|${sort.key}${sort.dir}`);
+  const eligiblePagination = usePagination(eligibleFiltered, 'payment-eligible', `${search}|${eligiblePayment}|${overdue}|${amountBand}|${remindersFilter}|${startFilter}|${matchFilter}|${sort.key}${sort.dir}`);
+  const customerPagination = usePagination(customerGroups, 'payment-eligible-customers', `${search}|${eligiblePayment}|${overdue}|${amountBand}|${remindersFilter}|${startFilter}|${matchFilter}|${sort.key}${sort.dir}`);
   const canStart = !eligibleError && !refreshing && Boolean(paymentConfig?.manualJourneys && paymentConfig.sendEnabled);
   const startable = (item: EligiblePaymentInvoice) => item.remindersOn && !item.hold;
   const startableShown = eligibleFiltered.filter(startable);
@@ -277,6 +286,7 @@ export function PaymentFollowUpsPage({
     setAmountBand('');
     setRemindersFilter('');
     setStartFilter('');
+    setMatchFilter('');
   }
 
   return (
@@ -340,6 +350,7 @@ export function PaymentFollowUpsPage({
           <FilterSelect label="Amount" value={amountBand} options={AMOUNT_OPTIONS} onChange={setAmountBand} />
           {bucket === 'eligible' && <FilterSelect label="Payment in SAP" value={eligiblePayment} options={eligiblePaymentOptions} onChange={setEligiblePayment} />}
           {bucket === 'eligible' && <FilterSelect label="Reminders" value={remindersFilter} options={REMINDERS_ON_OPTIONS} onChange={setRemindersFilter} />}
+          {bucket === 'eligible' && <FilterSelect label="Money in SAP" value={matchFilter} options={MATCH_OPTIONS} onChange={setMatchFilter} />}
           {bucket === 'eligible' && <FilterSelect label="Action" value={startFilter} options={START_OPTIONS} onChange={setStartFilter} />}
           {bucket !== 'eligible' && <><FilterSelect label="Reminder" value={reminder} options={reminderOptions} onChange={setReminder} />
           <FilterSelect label="Payment" value={paymentStatus} options={paymentStatusOptions} onChange={setPaymentStatus} /></>}
