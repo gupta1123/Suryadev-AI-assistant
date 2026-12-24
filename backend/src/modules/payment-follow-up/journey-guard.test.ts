@@ -43,7 +43,7 @@ it('eligible list is read-only, uses the SAP due date and balance, and leaves ou
       {sap_customer_number:'510191',enabled:true,approved_phone:'918098868251',enabled_at:'2026-10-20T00:00:00Z'},
       {sap_customer_number:'OTHER',enabled:false,approved_phone:'919999999999',enabled_at:'2026-10-20T00:00:00Z'},
     ]);
-    if(path.includes('system_settings'))return Response.json({settings:{auto_payment_reminders:{enabled:false,customers:{'510191':{enabledAt:'x'}}},tmt_material_controls:{version:1,materials:{}}}});
+    if(path.includes('system_settings'))return Response.json({settings:{combined_reminders:{minimumAmount:0},auto_payment_reminders:{enabled:false,customers:{'510191':{enabledAt:'x'}}},tmt_material_controls:{version:1,materials:{}}}});
     if(path.endsWith('/customers'))return Response.json([{sap_customer_number:'510191',display_name:'CASTLE BUILDERS'}]);
     const owner={display_name:'CASTLE BUILDERS',sap_customer_number:'510191'};
     if(path.endsWith('/invoices'))return Response.json([
@@ -130,7 +130,7 @@ for (const [label,changes,allowed] of [
     if(path.endsWith('/invoices'))return Response.json({id:2,sold_to_customer_id:1,sap_billing_document:'26ST000042',billing_document_type:'F2',billing_document_date:changes.invoiceDate??'2026-10-24',creation_datetime:'2026-10-24T14:00:00Z',is_cancelled:false,customers:[{sap_customer_number:'510191'}]});
     if(path.includes('customer_contacts'))return Response.json({id:1});
     if(path.includes('invoice_items'))return Response.json([{product_id:'30000123'}]);
-    if(path.includes('system_settings'))return Response.json({settings:{auto_payment_reminders:{enabled:false,customers:changes.off?{}:{'510191':{enabledAt:'x'}}},tmt_material_controls:{version:1,materials:{'30000123':{enabled:changes.tmt??true,description:'TMT',updatedAt:'2026-10-20T00:00:00Z',updatedBy:'test'}}}}});
+    if(path.includes('system_settings'))return Response.json({settings:{combined_reminders:{minimumAmount:0},auto_payment_reminders:{enabled:false,customers:changes.off?{}:{'510191':{enabledAt:'x'}}},tmt_material_controls:{version:1,materials:{'30000123':{enabled:changes.tmt??true,description:'TMT',updatedAt:'2026-10-20T00:00:00Z',updatedBy:'test'}}}}});
     if(path.includes('customer_messaging_settings'))return Response.json({sap_customer_number:'510191',enabled:changes.enabled??true,approved_phone:'918098868251',enabled_at:'2026-10-20T00:00:00Z'});
     if(path.includes('internal_test_recipients'))return Response.json(null);
     if(path.endsWith('/A_BillingDocument')){if(changes.stopDuringSap)status='resolved';return Response.json({d:{results:[{BillingDocument:'26ST000042',SoldToParty:changes.soldTo??'510191',PayerParty:'510191',CompanyCode:'1000',FiscalYear:'2026',AccountingDocument:changes.noEntry?'':'94',TotalGrossAmount:'1000',TransactionCurrency:'INR',BillingDocumentIsCancelled:changes.cancelled??false,InvoiceClearingStatus:changes.clearing??'B'}]}});}

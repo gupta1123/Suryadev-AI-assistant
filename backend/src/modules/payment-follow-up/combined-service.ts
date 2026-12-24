@@ -10,7 +10,7 @@ import { activationInvoicesPending } from './activation-guard.js';
 import { getAutoSettings, serverCanSendReminders } from './auto-settings.js';
 import { applyUnmatched, indiaDayNumber, inSendingWindow, isDue, stillToRemind } from './combined-dues.js';
 import { buildMsg91CombinedReminderPayload, COMBINED_LINES_PER_MESSAGE, planCombinedReminders, templateNameFor, type CombinedInvoice, type CombinedMessage, type CombinedPlan } from './combined-reminder.js';
-import { getCombinedSettings, isNeverRemind, saveCombinedSettings } from './combined-settings.js';
+import { getCombinedSettings, isBelowMinimum, isNeverRemind, saveCombinedSettings } from './combined-settings.js';
 import { todayInIndia } from './policy.js';
 import { readCustomerOverdue } from './sap-open-invoices.js';
 import { getReminderSettings } from './settings.js';
@@ -141,12 +141,15 @@ export async function buildStatement(customerNumber: string, options: { ignoreCy
     invoiceNumber: row.invoiceNumber, amount: row.amount, invoiceDate: row.invoiceDate!, dueDate: row.dueDate!,
   })), overdue.unmatched, settings.holdUnmatched);
   const handled = await invoicesHandledElsewhere(matched.invoices.map((row) => row.invoiceNumber));
-  const invoices = stillToRemind(matched.invoices, handled);
+  const remaining = stillToRemind(matched.invoices, handled);
+  // Judged on what is still owed after unmatched money is taken off, which is the amount the statement would show.
+  const invoices = remaining.filter((row) => !isBelowMinimum(row.amount, settings.minimumAmount));
+  const smallOnly = remaining.length > 0 && invoices.length === 0;
   const finished = roundsSent(rows, auto.customers[customerNumber]?.enabledAt, options.ignoreCycle) >= timing.maximumReminders;
   const blocked = excluded ? 'This customer is on the never-remind list'
     : finished ? `Already reminded ${timing.maximumReminders} times; the team should follow up` : matched.holdReason;
   const plan = planCombinedReminders({ customerName, invoices: blocked ? [] : invoices, today: todayInIndia() });
-  const holdReason = blocked ?? (plan.messages.length === 0 ? 'No overdue invoice needs a reminder' : null);
+  const holdReason = blocked ?? (plan.messages.length === 0 ? (smallOnly ? `Every overdue invoice owes less than the minimum of ₹${new Intl.NumberFormat('en-IN').format(settings.minimumAmount)}` : 'No overdue invoice needs a reminder') : null);
   return { ...plan, invoices: blocked ? [] : [...invoices].sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.invoiceNumber.localeCompare(b.invoiceNumber)), customerNumber, customerName, holdReason, excluded, remindersOn: Boolean(auto.customers[customerNumber]), unmatched: overdue.unmatched };
 }
 

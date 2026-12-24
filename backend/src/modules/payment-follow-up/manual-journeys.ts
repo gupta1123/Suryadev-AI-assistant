@@ -12,7 +12,7 @@ import { assertDocumentSendAllowed } from '../messaging/guard.js';
 import { getReminderSettings } from './settings.js';
 import { todayInIndia } from './policy.js';
 import { assertRemindersOn, getAutoSettings } from './auto-settings.js';
-import { getCombinedSettings } from './combined-settings.js';
+import { getCombinedSettings, isBelowMinimum } from './combined-settings.js';
 import { balancesFor, knownNotEligible, readInvoiceBalance, readSapHeaders, readSapItems, rememberNotEligible } from './sap-balance.js';
 import { isPaymentReminderTemplateApproved } from '../invoice-delivery/msg91-client.js';
 import { clearingLetter, paymentStateFromSap, sapFactsFromHeader, type PaymentState, type SapInvoiceFacts } from './payment-status.js';
@@ -162,7 +162,9 @@ const ELIGIBLE_STALE_MS = 180_000;
 /** The list is rebuilt from SAP, which is slow; a recent copy is reused and one rebuild is shared by all callers. */
 export async function listEligiblePaymentInvoices(): Promise<EligibleRows> {
   lastAsked = Date.now();
-  return loadEligiblePaymentInvoices();
+  const [rows, settings] = await Promise.all([loadEligiblePaymentInvoices(), getCombinedSettings()]);
+  // Applied here, not when the list is built, so a changed minimum takes effect straight away.
+  return rows.filter((row) => !isBelowMinimum(row.amount, settings.minimumAmount));
 }
 
 let lastAsked = 0;
@@ -229,6 +231,8 @@ export async function startManualPaymentJourney(number: string, input: z.infer<t
   if (!balance || balance.header.soldToParty !== candidate.customer.customerNumber) throw new HttpError(409, `SAP's accounts do not match invoice ${number}, so reminders can't be started for it.`);
   if (balance.verdict.action !== 'send') throw new HttpError(409, `No reminder can start for invoice ${number}: ${balance.verdict.note}.`);
   if (!balance.dueDate || balance.dueDate > todayInIndia()) throw new HttpError(409, balance.dueDate ? `Invoice ${number} is not due until ${balance.dueDate} in SAP.` : `SAP has no due date for invoice ${number}.`);
+  const minimum = (await getCombinedSettings()).minimumAmount;
+  if (isBelowMinimum(balance.verdict.amount, minimum)) throw new HttpError(409, `Invoice ${number} owes less than the minimum of ₹${new Intl.NumberFormat('en-IN').format(minimum)}, so reminders can't be started for it.`);
   if (Math.abs(input.outstandingAmount - balance.verdict.amount) > 0.005) throw new HttpError(409, `SAP now shows ${balance.verdict.amount} owed on invoice ${number}. Refresh the list and start again.`);
   const materialBlocker = await tmtMaterialBlocker(candidate.items);
   if (materialBlocker) throw new HttpError(409, materialBlocker);

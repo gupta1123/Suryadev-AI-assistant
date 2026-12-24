@@ -556,6 +556,8 @@ export type CombinedSettings = {
   enabled: boolean;
   holdUnmatched: boolean;
   managerCopy: boolean;
+  /** Invoices owing less than this many rupees are never reminded. 0 means no minimum. */
+  minimumAmount: number;
   excludedCustomers: string[];
   /** Why the server switched sending off by itself, or null. */
   stoppedReason: string | null;

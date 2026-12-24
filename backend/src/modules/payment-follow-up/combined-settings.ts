@@ -17,6 +17,8 @@ export const combinedSettingsSchema = z.object({
   // False: that money is taken off the oldest invoices and the rest is reminded.
   holdUnmatched: z.boolean(),
   managerCopy: z.boolean(),
+  // An invoice owing less than this many rupees is never reminded, by either kind of reminder. 0 means no minimum.
+  minimumAmount: z.number().int().min(0).max(100_000_000),
   // Further customers that must never be reminded.
   excludedCustomers: z.array(z.string().regex(/^[A-Za-z0-9]{1,20}$/)).max(500),
 }).strict();
@@ -27,7 +29,12 @@ export const combinedChangeSchema = combinedSettingsSchema.partial();
 /** stoppedReason: why the server switched sending off by itself, or null. */
 export type CombinedSettings = z.infer<typeof combinedSettingsSchema> & { stoppedReason: string | null };
 
-export const DEFAULT_COMBINED_SETTINGS: CombinedSettings = { enabled: false, holdUnmatched: true, managerCopy: false, excludedCustomers: [], stoppedReason: null };
+export const DEFAULT_COMBINED_SETTINGS: CombinedSettings = { enabled: false, holdUnmatched: true, managerCopy: false, minimumAmount: 10_000, excludedCustomers: [], stoppedReason: null };
+
+/** True when an invoice owes less than the minimum and so is not eligible for a reminder. */
+export function isBelowMinimum(amount: number, minimum: number): boolean {
+  return minimum > 0 && amount < minimum - 0.005;
+}
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const bare = (value: string) => value.replace(/^0+(?=\d)/, '');
@@ -43,6 +50,9 @@ export function parseCombinedSettings(stored: unknown): CombinedSettings {
     // Anything other than an explicit "false" keeps the cautious choice.
     holdUnmatched: stored.holdUnmatched !== false,
     managerCopy: stored.managerCopy === true,
+    // Missing or unreadable keeps the standard minimum, so an old saved record is not left without one.
+    minimumAmount: typeof stored.minimumAmount === 'number' && Number.isFinite(stored.minimumAmount) && stored.minimumAmount >= 0
+      ? Math.round(stored.minimumAmount) : DEFAULT_COMBINED_SETTINGS.minimumAmount,
     excludedCustomers: Array.isArray(stored.excludedCustomers) ? stored.excludedCustomers.map(String) : [],
     stoppedReason: typeof stored.stoppedReason === 'string' ? stored.stoppedReason : null,
   };

@@ -4,13 +4,14 @@ import { toMessage } from '../../lib/format';
 import type { CombinedSends, CombinedSettings } from '../../types';
 import { Card, LiveNote, Skeleton, SwitchRow } from './ui';
 
-type Change = Partial<Pick<CombinedSettings, 'enabled' | 'holdUnmatched' | 'managerCopy' | 'excludedCustomers'>>;
+type Change = Partial<Pick<CombinedSettings, 'enabled' | 'holdUnmatched' | 'managerCopy' | 'minimumAmount' | 'excludedCustomers'>>;
 
 /** One statement per customer with all their overdue invoices, instead of a journey for each invoice. */
 export function CombinedRemindersCard() {
   const [settings, setSettings] = useState<CombinedSettings | null>(null);
   const [sends, setSends] = useState<CombinedSends | null>(null);
   const [excluded, setExcluded] = useState('');
+  const [minimum, setMinimum] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -18,7 +19,7 @@ export function CombinedRemindersCard() {
   useEffect(() => {
     let current = true;
     apiRequest<CombinedSettings>('/payment-follow-up/combined/settings')
-      .then((value) => { if (current) { setSettings(value); setExcluded(value.excludedCustomers.join(', ')); } })
+      .then((value) => { if (current) { setSettings(value); setExcluded(value.excludedCustomers.join(', ')); setMinimum(String(value.minimumAmount)); } })
       .catch((failure) => { if (current) setError(toMessage(failure)); });
     // Today's record is extra information; the settings still work if it cannot be read.
     apiRequest<CombinedSends>('/payment-follow-up/combined/sends').then((value) => { if (current) setSends(value); }).catch(() => undefined);
@@ -30,7 +31,7 @@ export function CombinedRemindersCard() {
     setBusy(true); setError('');
     try {
       const saved = await apiRequest<CombinedSettings>('/payment-follow-up/combined/settings', { method: 'PUT', body: JSON.stringify(change) });
-      setSettings(saved); setExcluded(saved.excludedCustomers.join(', ')); setConfirming(false);
+      setSettings(saved); setExcluded(saved.excludedCustomers.join(', ')); setMinimum(String(saved.minimumAmount)); setConfirming(false);
     } catch (failure) {
       setError(toMessage(failure));
     } finally {
@@ -38,6 +39,8 @@ export function CombinedRemindersCard() {
     }
   }
 
+  const minimumValue = Number(minimum);
+  const minimumValid = minimum.trim() !== '' && Number.isInteger(minimumValue) && minimumValue >= 0 && minimumValue <= 100_000_000;
   const numbers = excluded.split(/[\s,]+/).filter(Boolean);
   const people = (count: number) => `${count} ${count === 1 ? 'customer' : 'customers'}`;
 
@@ -65,6 +68,15 @@ export function CombinedRemindersCard() {
             : settings.managerCopyAvailable ? 'The sales manager gets a copy of each reminder message.'
             : 'Saved, but manager copies are switched off on this server, so none are sent.'}
           onToggle={() => void save({ managerCopy: !settings.managerCopy })} />
+        <div className="cp-row">
+          <div className="cp-row__head"><strong>Smallest invoice to remind</strong></div>
+          <p>An invoice that owes less than this many rupees is not eligible: it is left out of the lists and never reminded, by either kind of reminder. {settings.minimumAmount === 0 ? 'No minimum is set.' : `Now ₹${settings.minimumAmount.toLocaleString('en-IN')}.`} Use 0 for no minimum. Reminders already running are not changed.</p>
+          <div className="st-exclude">
+            <input type="number" min={0} step={1} inputMode="numeric" aria-label="Smallest invoice amount in rupees" value={minimum} disabled={busy} aria-invalid={!minimumValid} onChange={(event) => setMinimum(event.target.value)} />
+            <button className="button button--secondary" type="button" disabled={busy || !minimumValid || minimumValue === settings.minimumAmount} onClick={() => void save({ minimumAmount: minimumValue })}>Save</button>
+          </div>
+          {!minimumValid && <small className="text-danger">Enter a whole number of rupees, 0 or more.</small>}
+        </div>
         <div className="cp-row">
           <div className="cp-row__head"><strong>Never remind these customers</strong></div>
           <p>Customer numbers, separated by commas. Applies to every kind of reminder. 4012 is never reminded.</p>

@@ -21,7 +21,7 @@ const MORNING = Date.parse('2026-12-14T05:30:00.000Z');
 const DAY = 86_400_000;
 
 type Options = {
-  customers?: string[]; invoices?: number; switchOn?: boolean; customerOn?: boolean; unmatched?: number; hold?: boolean; excluded?: string[];
+  customers?: string[]; invoices?: number; switchOn?: boolean; customerOn?: boolean; unmatched?: number; hold?: boolean; excluded?: string[]; minimum?: number;
   sends?: Row[]; msg91?: () => Response | Promise<Response>; onMessage?: (count: number) => void; tables?: Record<string, Row[]>;
 };
 
@@ -37,7 +37,7 @@ function world(t: TestContext, options: Options = {}) {
     payment_reminders: { dueDays: 8, firstReminderDelaySeconds: 120, repeatReminderDelaySeconds: 86400, maximumReminders: 10 },
     tmt_material_controls: { version: 1, materials: { '30000123': { enabled: true, description: 'TMT bar', updatedAt: '2026-01-01T00:00:00.000Z', updatedBy: 'test' } } },
     auto_payment_reminders: { enabled: false, customers: options.customerOn === false ? {} : Object.fromEntries(customers.map((id) => [id, { enabledAt: '2026-01-01T00:00:00.000Z' }])) },
-    combined_reminders: { enabled: options.switchOn ?? true, holdUnmatched: options.hold ?? true, managerCopy: false, excludedCustomers: options.excluded ?? [] },
+    combined_reminders: { enabled: options.switchOn ?? true, holdUnmatched: options.hold ?? true, managerCopy: false, minimumAmount: options.minimum ?? 0, excludedCustomers: options.excluded ?? [] },
   };
   const db: Record<string, Row[]> = {
     system_settings: [{ id: 1, settings, updated_at: '2026-12-01T00:00:00.000Z' }],
@@ -327,4 +327,24 @@ it('the statement waits while the first invoices are still going out, then follo
   assert.equal(w.messages.length, 0);
   w.db.communication_jobs![0]!.status = 'completed';
   assert.equal((await sendStatement('510001')).sent, 2);
+});
+
+it('leaves out invoices owing less than the minimum', async (t) => {
+  world(t, { minimum: 1500 });
+  const small = await buildStatement('510001');
+  assert.equal(small.included, 0);
+  assert.match(small.holdReason!, /less than the minimum of ₹1,500/);
+});
+
+it('keeps an invoice that owes exactly the minimum', async (t) => {
+  const w = world(t, { minimum: 1000 });
+  assert.equal((await buildStatement('510001')).included, 13);
+  assert.equal(w.messages.length, 0, 'a preview never sends');
+});
+
+it('judges the minimum on what is still owed after unmatched money is taken off', async (t) => {
+  // 13 invoices of 1,000; 11,500 unmatched covers the oldest 11 and half of the 12th, leaving 500 and 1,000.
+  world(t, { unmatched: 11_500, hold: false, minimum: 600 });
+  const statement = await buildStatement('510001');
+  assert.equal(statement.included, 1, 'the 500 balance is below the minimum, the untouched 1,000 invoice is not');
 });

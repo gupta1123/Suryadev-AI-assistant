@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyUnmatched, inSendingWindow, isDue, stillToRemind } from './combined-dues.js';
-import { DEFAULT_COMBINED_SETTINGS, isNeverRemind, parseCombinedSettings } from './combined-settings.js';
+import { DEFAULT_COMBINED_SETTINGS, isBelowMinimum, isNeverRemind, parseCombinedSettings } from './combined-settings.js';
 
 const invoice = (number: string, amount: number, dueDate: string) => ({ invoiceNumber: number, amount, invoiceDate: '2025-04-01', dueDate });
 const owed = [invoice('B', 200, '2026-02-01'), invoice('A', 100, '2026-01-01'), invoice('C', 300, '2026-03-01')];
@@ -52,8 +52,19 @@ test('the first round waits after switching on; later ones count calendar days, 
 
 test('nothing stored means off, holding and no manager copy; the company account is always excluded', () => {
   assert.deepEqual(parseCombinedSettings(undefined), DEFAULT_COMBINED_SETTINGS);
-  assert.deepEqual(DEFAULT_COMBINED_SETTINGS, { enabled: false, holdUnmatched: true, managerCopy: false, excludedCustomers: [], stoppedReason: null });
+  assert.deepEqual(DEFAULT_COMBINED_SETTINGS, { enabled: false, holdUnmatched: true, managerCopy: false, minimumAmount: 10_000, excludedCustomers: [], stoppedReason: null });
   assert.equal(isNeverRemind('0000004012'), true);
   assert.equal(parseCombinedSettings({ enabled: 'yes', holdUnmatched: 'no' }).enabled, false);
   assert.equal(parseCombinedSettings({ enabled: 'yes', holdUnmatched: 'no' }).holdUnmatched, true);
+});
+
+test('the minimum is 10,000 unless saved, 0 means none, and exactly the minimum is allowed', () => {
+  assert.equal(parseCombinedSettings({ enabled: true }).minimumAmount, 10_000);
+  assert.equal(parseCombinedSettings({ minimumAmount: 20_000 }).minimumAmount, 20_000);
+  assert.equal(parseCombinedSettings({ minimumAmount: 0 }).minimumAmount, 0);
+  assert.equal(parseCombinedSettings({ minimumAmount: 'lots' }).minimumAmount, 10_000);
+  assert.equal(parseCombinedSettings({ minimumAmount: -5 }).minimumAmount, 10_000);
+  assert.equal(isBelowMinimum(9_999.99, 10_000), true);
+  assert.equal(isBelowMinimum(10_000, 10_000), false);
+  assert.equal(isBelowMinimum(1, 0), false);
 });
