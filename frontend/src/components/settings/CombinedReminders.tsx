@@ -42,7 +42,7 @@ export function CombinedRemindersCard() {
   const people = (count: number) => `${count} ${count === 1 ? 'customer' : 'customers'}`;
 
   return (
-    <Card title="Combined reminders" description="One statement listing all of a customer's overdue invoices, 8 to a message, sent between 10 am and 7 pm." flush>
+    <Card title="Combined reminders" description="One statement listing all of a customer's overdue invoices, 8 to a message, sent between 10 am and 7 pm.">
       {error && <LiveNote tone="bad">{error}</LiveNote>}
       {!settings ? !error && <Skeleton rows={3} /> : <>
         {settings.stoppedReason && <LiveNote tone="bad">Sending was switched off automatically. {settings.stoppedReason}</LiveNote>}

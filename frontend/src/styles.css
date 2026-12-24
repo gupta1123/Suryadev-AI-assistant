@@ -1867,3 +1867,7 @@ button.ov-row:hover { background: var(--st-soft); }
 .st-attention { margin: 12px 0; padding: 12px 14px; border: 1px solid #fdba74; border-left: 4px solid #ea580c; border-radius: 8px; background: #fff7ed; }
 .st-attention h4 { margin: 0 0 6px; color: #9a3412; }
 .st-attention p { margin: 4px 0; }
+
+/* Switch rows inside a settings card: title on the left, switch on the right, like the Automatic start card. */
+.st-card__body .cp-row__head { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
+.st-card__body .cp-row:first-child { padding-top: 0; }
