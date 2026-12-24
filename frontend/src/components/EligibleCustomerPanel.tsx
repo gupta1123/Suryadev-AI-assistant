@@ -128,7 +128,7 @@ export function EligibleCustomerPanel({ group, canStart, onClose, onOpenInvoice,
 
     <section className="ep-section">
       <h3>Combined reminder</h3>
-      <p className="ep-hint">All overdue invoices in one statement, 10 to a message, read from SAP now. This is a preview only. Nothing is sent from here.</p>
+      <p className="ep-hint">All overdue invoices in one statement, 8 to a message, read from SAP now. This is a preview only. Nothing is sent from here.</p>
       {!preview && <button className="button button--secondary" type="button" disabled={previewing} onClick={() => void showPreview()}>{previewing ? 'Reading SAP…' : 'Preview combined message'}</button>}
       {previewError && <div className="alert alert--error" role="alert">Could not prepare the preview: {previewError}</div>}
       {preview && <>
