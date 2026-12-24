@@ -158,7 +158,9 @@ export function AutoReminderConfirm({ customerNumber, customerName, onBack, onDo
     // With combined reminders on, turning a customer on sends a statement by itself, so its size is shown first.
     apiRequest<CombinedSettings>('/payment-follow-up/combined/settings')
       .then(async (value) => {
-        const found = value.enabled ? await apiRequest<CombinedPreview>(`/payment-follow-up/customers/${encodeURIComponent(customerNumber)}/combined-preview`) : null;
+        // With combined reminders off the message is still shown, so people can see the wording; a failure there is not fatal.
+        const previewRequest = apiRequest<CombinedPreview>(`/payment-follow-up/customers/${encodeURIComponent(customerNumber)}/combined-preview`);
+        const found = value.enabled ? await previewRequest : await previewRequest.catch(() => null);
         const first = value.enabled ? await apiRequest<ActivationPreview>(`/payment-follow-up/customers/${encodeURIComponent(customerNumber)}/activation-preview`) : null;
         if (current) { setStatement(found); setActivation(first); setCombinedOn(value.enabled); }
       })
@@ -233,6 +235,15 @@ export function AutoReminderConfirm({ customerNumber, customerName, onBack, onDo
           {preview.wouldStart.slice(0, SHOWN).map((item) => <li key={item.invoiceNumber}><span><strong>{item.invoiceNumber}</strong><small>Dated {formatDate(item.invoiceDate)} · due {formatDate(item.dueDate)}</small></span><span className="sp-state">{formatCurrency(item.amount, item.currency)}</span></li>)}
           {count > SHOWN && <li><span>and {count - SHOWN} more</span></li>}
         </ul>}
+        {statement && statement.messages.length > 0 && <details className="st-details st-details--inline" open>
+          <summary>{statement.messages.length === 1 ? 'How the combined message will look' : `How the ${statement.messages.length} combined messages will look`}</summary>
+          {statement.messages.map((message) => <div key={message.part}>
+            {statement.messages.length > 1 && <p className="ep-label">Message {message.part} of {message.of}</p>}
+            <div className="ep-message ec-text">{message.text}</div>
+          </div>)}
+          <p className="st-hint">Combined reminders are off, so this is not sent now. It is what this customer would get once "Send combined reminders" is on in Settings → Reminders.</p>
+        </details>}
+        {statement && statement.messages.length === 0 && statement.holdReason && <p className="st-hint">Combined message: nothing would be sent to this customer right now. {statement.holdReason}</p>}
         {preview.skipped.length > 0 && <details className="st-details st-details--inline">
           <summary>{preview.skipped.length} left out</summary>
           <ul className="sp-list">
