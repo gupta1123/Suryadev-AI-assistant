@@ -1,7 +1,7 @@
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../lib/api';
-import { formatCurrency, formatDate, formatDateTime, toMessage } from '../lib/format';
+import { formatCurrency, formatDate, toMessage } from '../lib/format';
 import type { TermsInvoice, TermsList, TermsStatus } from '../types';
 import { FilterBar, FilterSelect, matchesSearch } from './FilterBar';
 import { PaginationControls, usePagination } from './PaginationControls';
@@ -22,6 +22,7 @@ const STATUS_TONE: Record<TermsStatus, 'ok' | 'warn' | 'bad' | 'muted'> = {
 const STATUS_OPTIONS = (Object.keys(STATUS_LABEL) as TermsStatus[]).map((value) => ({ value, label: STATUS_LABEL[value] }));
 const SETTING_OPTIONS = [{ value: 'set', label: 'Settings added' }, { value: 'missing', label: 'Add settings' }];
 const money = (value: number) => formatCurrency(value, 'INR');
+const isSet = (row: TermsInvoice, mode: TermsMode) => (mode === 'discount' ? row.discountSet : row.interestSet);
 
 /** Loads the invoice list; SAP can take a while the first time, so it asks again until the list is ready. */
 function useTermsList(days: string) {
@@ -61,21 +62,21 @@ function StatusCell({ row }: { row: TermsInvoice }) {
   return <><span className={`ep-pill ep-pill--${STATUS_TONE[row.status]} ep-pill--small`}>{STATUS_LABEL[row.status]}</span>{detail && <small>{detail}</small>}{row.review && <small className="tm-review">{row.review}</small>}</>;
 }
 
-function AddSettings({ row, onNavigate }: { row: TermsInvoice; onNavigate: (path: string) => void }) {
-  return <><button className="tm-add" type="button" onClick={() => openSettings(onNavigate, row.customerNumber)}>Add settings</button><small>Set this customer's rates to see the amount</small></>;
+function AddSettings({ row, mode, onNavigate }: { row: TermsInvoice; mode: TermsMode; onNavigate: (path: string) => void }) {
+  return <><button className="tm-add" type="button" onClick={() => openSettings(onNavigate, row.customerNumber)}>Add settings</button><small>{mode === 'discount' ? 'Set a discount for this customer to see the amount' : 'Set an interest rate for this customer to see the amount'}</small></>;
 }
 
 function DiscountCell({ row, onNavigate }: { row: TermsInvoice; onNavigate: (path: string) => void }) {
   if (row.status === 'settled_other' || row.status === 'no_due_date') return <span className="tm-none">—</span>;
-  if (!row.discount) return <AddSettings row={row} onNavigate={onNavigate} />;
+  if (!row.discount) return <AddSettings row={row} mode="discount" onNavigate={onNavigate} />;
   if (row.discount.amount > 0) return <><strong className="tm-amount">{money(row.discount.amount)}</strong><small>{row.discount.working}</small></>;
   if (row.discount.stillPossible > 0) return <><strong className="tm-amount tm-amount--soft">Up to {money(row.discount.stillPossible)}</strong><small>If the balance is paid by {formatDate(row.dueDate)}</small></>;
-  return <><span className="tm-none">No discount</span><small>{row.rule?.discountPercent === 0 ? 'The rate for this customer is 0%' : row.paidOnTime === 0 && row.paidAmount > 0 ? 'Paid after the due date' : row.status === 'overdue' ? 'Past the due date' : ''}</small></>;
+  return <><span className="tm-none">No discount</span><small>{row.rule?.discountPercent === 0 ? 'The discount for this customer is 0%' : row.paidOnTime === 0 && row.paidAmount > 0 ? 'Paid after the due date' : row.status === 'overdue' ? 'Past the due date' : ''}</small></>;
 }
 
 function InterestCell({ row, onNavigate }: { row: TermsInvoice; onNavigate: (path: string) => void }) {
   if (row.status === 'settled_other' || row.status === 'no_due_date') return <span className="tm-none">—</span>;
-  if (!row.interest) return <AddSettings row={row} onNavigate={onNavigate} />;
+  if (!row.interest) return <AddSettings row={row} mode="interest" onNavigate={onNavigate} />;
   return <>
     {row.interest.charged > 0 && <><strong className="tm-amount">{money(row.interest.charged)}</strong><small>{row.interest.chargedWorking}</small></>}
     {row.interest.estimate > 0 && <><strong className={row.interest.charged > 0 ? 'tm-amount tm-amount--soft tm-gap' : 'tm-amount tm-amount--soft'}>About {money(row.interest.estimate)} so far</strong><small>Estimate, not charged: {row.interest.estimateWorking}</small></>}
@@ -94,26 +95,20 @@ export function TermsInvoices({ mode, onNavigate }: { mode: TermsMode; onNavigat
   const rows = useMemo(() => [...(data?.rows ?? [])]
     .filter((row) => matchesSearch(search, row.customerName, row.customerNumber, row.invoiceNumber)
       && (!status || row.status === status)
-      && (!setting || (setting === 'set') === row.assigned))
-    .sort((a, b) => (b.dueDate ?? '').localeCompare(a.dueDate ?? '') || a.invoiceNumber.localeCompare(b.invoiceNumber)), [data, search, status, setting]);
+      && (!setting || (setting === 'set') === isSet(row, mode)))
+    .sort((a, b) => (b.dueDate ?? '').localeCompare(a.dueDate ?? '') || a.invoiceNumber.localeCompare(b.invoiceNumber)), [data, search, status, setting, mode]);
   const pagination = usePagination(rows, `terms-${mode}`, `${mode}|${days}|${search}|${status}|${setting}`);
 
-  const assigned = rows.filter((row) => row.assigned);
+  const assigned = rows.filter((row) => isSet(row, mode));
   const total = assigned.reduce((sum, row) => sum + (mode === 'discount' ? row.discount?.amount ?? 0 : row.interest?.charged ?? 0), 0);
   const estimate = mode === 'interest' ? assigned.reduce((sum, row) => sum + (row.interest?.estimate ?? 0), 0) : 0;
-  const missing = new Set(rows.filter((row) => !row.assigned).map((row) => row.customerNumber)).size;
+  const missing = new Set(rows.filter((row) => !isSet(row, mode)).map((row) => row.customerNumber)).size;
   const noun = mode === 'discount' ? 'discount' : 'interest';
   const noteButton = mode === 'discount' ? 'Create credit note' : 'Create debit note';
   const filtersActive = Boolean(search || status || setting);
 
   return (
     <section className="list-section">
-      <p className="list-summary">
-        {mode === 'discount'
-          ? 'Customers who pay by the SAP due date earn the discount set for them. The suggestion is a credit note.'
-          : 'Customers who pay after the SAP due date are charged simple interest per year. The suggestion is a debit note.'}
-        {' '}Nothing is created in SAP from here.
-      </p>
       {data && <p className="list-summary">
         <strong>{money(total)}</strong> {noun} {mode === 'discount' ? 'earned' : 'to charge'} across {assigned.filter((row) => (mode === 'discount' ? (row.discount?.amount ?? 0) : (row.interest?.charged ?? 0)) > 0).length} invoices
         {estimate > 0 && <> · about <strong>{money(estimate)}</strong> more building up on unpaid invoices</>}
@@ -135,17 +130,16 @@ export function TermsInvoices({ mode, onNavigate }: { mode: TermsMode; onNavigat
           <tbody>{pagination.pageRows.map((row) => <tr key={row.invoiceNumber}>
             <td><strong>{row.customerName}</strong><small>{row.customerNumber}</small></td>
             <td><strong>{row.invoiceNumber}</strong><small>{formatDate(row.invoiceDate)}</small></td>
-            <td>{money(row.invoiceAmount)}{row.rule && <small>{mode === 'discount' ? `${row.rule.discountPercent}% discount` : `${row.rule.interestPercent}% a year${row.rule.graceDays ? ` · ${row.rule.graceDays} grace days` : ''}`}</small>}</td>
+            <td>{money(row.invoiceAmount)}{isSet(row, mode) && row.rule && <small>{mode === 'discount' ? `${row.rule.discountPercent}% discount` : `${row.rule.interestPercent}% a year${row.rule.graceDays ? ` · ${row.rule.graceDays} grace days` : ''}`}</small>}</td>
             <td>{formatDate(row.dueDate)}{row.paymentTerms && <small>Terms {row.paymentTerms}</small>}</td>
             <td><StatusCell row={row} /></td>
             <td>{mode === 'discount' ? <DiscountCell row={row} onNavigate={onNavigate} /> : <InterestCell row={row} onNavigate={onNavigate} />}</td>
-            <td>{row.assigned && (mode === 'discount' ? (row.discount?.amount ?? 0) > 0 : (row.interest?.charged ?? 0) > 0)
+            <td>{isSet(row, mode) && (mode === 'discount' ? (row.discount?.amount ?? 0) > 0 : (row.interest?.charged ?? 0) > 0)
               ? <button className="button button--secondary" type="button" disabled title="Creating notes in SAP is not switched on yet">{noteButton}</button>
               : <span className="tm-none">—</span>}</td>
           </tr>)}</tbody>
         </table>{rows.length === 0 && <div className="empty-table"><strong>{filtersActive ? 'Nothing matches your filters' : 'No invoices in this period'}</strong><p>{filtersActive ? 'Try different filters.' : 'Try a longer period.'}</p></div>}</div>
         <PaginationControls page={pagination.page} pageCount={pagination.pageCount} pageSize={pagination.pageSize} total={pagination.total} noun="invoices" onPageChange={pagination.setPage} onFit={pagination.setFit} />
-        <p className="st-muted tm-foot">Read from SAP {data.checkedAt ? formatDateTime(data.checkedAt) : ''}. The payment date is the date SAP posted the payment. Credit and debit notes already issued are not checked yet, so check before creating one.</p>
       </>}
     </section>
   );

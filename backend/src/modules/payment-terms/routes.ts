@@ -4,7 +4,7 @@ import { asyncHandler, HttpError } from '../../lib/http.js';
 import { type AuthenticatedRequest, requireAdmin } from '../../middleware/auth.js';
 import { getSapMasterCustomers } from '../customers/sap-masters.js';
 import { ALLOWED_DAYS, DEFAULT_DAYS, listTermsInvoices } from './service.js';
-import { assignRule, assignSchema, getRules, removeRule, removeSchema } from './rules.js';
+import { assignRules, assignSchema, getRules, removeRules, removeSchema } from './rules.js';
 
 export const paymentTermsRouter = Router();
 
@@ -26,30 +26,26 @@ paymentTermsRouter.get('/customers', asyncHandler(async (_request, response) => 
   const [directory, rules] = await Promise.all([getSapMasterCustomers(), getRules()]);
   response.json({
     data: {
-      updatedAt: rules.updatedAt,
-      customers: directory.items.map((item) => {
-        const rule = rules.customers[item.customerNumber];
-        return { customerNumber: item.customerNumber, name: item.name, rule: rule ? { discountPercent: rule.discountPercent, interestPercent: rule.interestPercent, graceDays: rule.graceDays } : null };
-      }),
+      customers: directory.items.map((item) => ({ customerNumber: item.customerNumber, name: item.name, rule: rules[item.customerNumber] ?? null })),
     },
   });
 }));
 
 paymentTermsRouter.put('/rules/customers', asyncHandler(async (request: AuthenticatedRequest, response) => {
   const parsed = assignSchema.safeParse(request.body ?? {});
-  if (!parsed.success) throw new HttpError(400, 'Choose up to 2000 customers and enter a discount and interest between 0 and 100, and whole grace days from 0 to 365.');
+  if (!parsed.success) throw new HttpError(400, 'Choose up to 2000 customers, give a discount or interest between 0 and 100 (or both), and whole grace days from 0 to 365.');
   const known = new Set((await getSapMasterCustomers()).items.map((item) => item.customerNumber));
   const customers = [...new Set(parsed.data.customers)];
   const unknown = customers.filter((number) => !known.has(number));
   const valid = customers.filter((number) => known.has(number));
   if (valid.length === 0) throw new HttpError(400, 'None of those customer numbers exist in SAP.');
-  await assignRule(valid, parsed.data.rule, request.auth?.user);
+  await assignRules(valid, { discount: parsed.data.discount, interest: parsed.data.interest }, request.auth?.user);
   response.json({ data: { assigned: valid.length, unknown } });
 }));
 
 paymentTermsRouter.post('/rules/remove', asyncHandler(async (request: AuthenticatedRequest, response) => {
   const parsed = removeSchema.safeParse(request.body ?? {});
-  if (!parsed.success) throw new HttpError(400, 'Choose up to 2000 customers.');
-  await removeRule(parsed.data.customers, request.auth?.user);
+  if (!parsed.success) throw new HttpError(400, 'Choose up to 2000 customers and say whether to remove the discount, the interest or both.');
+  await removeRules(parsed.data.customers, parsed.data.sections, request.auth?.user);
   response.json({ data: { removed: new Set(parsed.data.customers).size } });
 }));

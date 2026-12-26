@@ -1,73 +1,95 @@
 import { z } from 'zod';
-import { updateSettingsSection } from '../../lib/settings-store.js';
 import { getSupabaseServerClient } from '../../lib/supabase.js';
 import { auditUserId } from '../payment-follow-up/settings.js';
 import type { TermsRule } from './calc.js';
 
-// Which customers have a discount and interest rule, and what it is. A customer with no rule is only shown with its
-// payment timing. Stored in the single system_settings row under payment_terms_rules.
-const KEY = 'payment_terms_rules';
+// Which customers have a cash discount and/or late-payment interest, and what they are. They are separate settings: a
+// customer can have either, both or neither. A customer with none is only shown with its payment timing.
+// Stored in the customer_payment_terms table, one row per customer.
+const TABLE = 'customer_payment_terms';
 export const MAX_BULK = 2000;
+const PAGE = 1000;
 
 const twoDecimals = (value: number) => Math.round(value * 100) / 100;
+const percent = z.number().min(0).max(100).transform(twoDecimals);
 
-export const ruleSchema = z.object({
-  discountPercent: z.number().min(0).max(100).transform(twoDecimals),
-  interestPercent: z.number().min(0).max(100).transform(twoDecimals),
-  graceDays: z.number().int().min(0).max(365),
-}).strict();
+export const discountSchema = z.object({ percent }).strict();
+export const interestSchema = z.object({ percent, graceDays: z.number().int().min(0).max(365) }).strict();
 
 const customerList = z.array(z.string().regex(/^[A-Za-z0-9]{1,20}$/)).min(1).max(MAX_BULK);
-export const assignSchema = z.object({ customers: customerList, rule: ruleSchema }).strict();
-export const removeSchema = z.object({ customers: customerList }).strict();
+export const assignSchema = z.object({ customers: customerList, discount: discountSchema.optional(), interest: interestSchema.optional() }).strict()
+  .refine((value) => value.discount !== undefined || value.interest !== undefined);
+export const removeSchema = z.object({ customers: customerList, sections: z.array(z.enum(['discount', 'interest'])).min(1).max(2) }).strict();
 
-export type StoredRule = TermsRule & { updatedAt: string };
-export type RulesState = { customers: Record<string, StoredRule>; updatedAt: string | null };
+export type Section = 'discount' | 'interest';
+type Row = { sap_customer_number: string; discount_percent: number | string | null; interest_percent: number | string | null; interest_grace_days: number | null };
 
-const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const numberOrNull = (value: number | string | null): number | null => (value === null || value === undefined ? null : Number(value));
 
-export function parseRules(stored: unknown): RulesState {
-  const customers: Record<string, StoredRule> = {};
-  if (record(stored) && record(stored.customers)) {
-    for (const [number, value] of Object.entries(stored.customers)) {
-      const parsed = ruleSchema.safeParse(record(value) ? { discountPercent: value.discountPercent, interestPercent: value.interestPercent, graceDays: value.graceDays } : value);
-      if (parsed.success) customers[number] = { ...parsed.data, updatedAt: record(value) && typeof value.updatedAt === 'string' ? value.updatedAt : '' };
-    }
+/** Turns stored rows into rules by customer number. A customer with neither setting is left out. */
+export function rowsToRules(rows: Row[]): Record<string, TermsRule> {
+  const rules: Record<string, TermsRule> = {};
+  for (const row of rows) {
+    const discountPercent = numberOrNull(row.discount_percent);
+    const interestPercent = numberOrNull(row.interest_percent);
+    if (discountPercent === null && interestPercent === null) continue;
+    rules[row.sap_customer_number] = { discountPercent, interestPercent, graceDays: interestPercent === null ? null : (row.interest_grace_days ?? 0) };
   }
-  return { customers, updatedAt: record(stored) && typeof stored.updatedAt === 'string' ? stored.updatedAt : null };
+  return rules;
 }
 
-export async function getRules(): Promise<RulesState> {
-  const { data, error } = await getSupabaseServerClient().from('system_settings').select('settings').eq('id', 1).maybeSingle();
-  if (error) throw new Error('Unable to read the discount and interest settings');
-  return parseRules(record(data?.settings) ? data.settings[KEY] : undefined);
+export async function getRules(): Promise<Record<string, TermsRule>> {
+  const client = getSupabaseServerClient();
+  const rows: Row[] = [];
+  for (let from = 0; ; from += PAGE) {
+    if (from >= 50_000) throw new Error('Too many customers with settings to read safely');
+    const { data, error } = await client.from(TABLE).select('sap_customer_number,discount_percent,interest_percent,interest_grace_days')
+      .order('sap_customer_number').range(from, from + PAGE - 1);
+    if (error) throw new Error('Unable to read the discount and interest settings');
+    rows.push(...((data ?? []) as Row[]));
+    if ((data?.length ?? 0) < PAGE) break;
+  }
+  return rowsToRules(rows);
 }
 
-async function change(build: (current: RulesState, now: string) => RulesState, summary: Record<string, unknown>, actor?: { id: string; username: string }) {
-  const now = new Date().toISOString();
-  const { after } = await updateSettingsSection(KEY, (previous) => build(parseRules(previous), now));
+async function audit(action: string, summary: Record<string, unknown>, actor?: { id: string; username: string }) {
   const { error } = await getSupabaseServerClient().from('audit_logs').insert({
-    actor_type: 'user', actor_user_id: auditUserId(actor?.id), action: 'payment_terms_rules_changed',
-    entity_type: 'system_settings', entity_id: '1', before_data: null, after_data: summary, metadata: { username: actor?.username ?? null },
+    actor_type: 'user', actor_user_id: auditUserId(actor?.id), action, entity_type: TABLE, entity_id: '*',
+    before_data: null, after_data: summary, metadata: { username: actor?.username ?? null },
   });
   if (error) console.error('Could not write the audit log for discount and interest settings:', error.message);
-  return parseRules(after);
 }
 
-/** Sets the same rule for many customers at once. Customers not listed are untouched. */
-export function assignRule(customers: string[], rule: TermsRule, actor?: { id: string; username: string }) {
+/** Sets the discount and/or the interest for many customers at once. A section not given is left as it was. */
+export async function assignRules(customers: string[], change: { discount?: { percent: number }; interest?: { percent: number; graceDays: number } }, actor?: { id: string; username: string }) {
   const unique = [...new Set(customers)];
-  return change((current, now) => {
-    const next = { ...current.customers };
-    for (const number of unique) next[number] = { ...rule, updatedAt: now };
-    return { customers: next, updatedAt: now };
-  }, { assigned: unique.length, rule }, actor);
+  const now = new Date().toISOString();
+  const rows = unique.map((number) => ({
+    sap_customer_number: number, updated_at: now, updated_by: actor?.username ?? null,
+    ...(change.discount ? { discount_percent: change.discount.percent, discount_updated_at: now } : {}),
+    ...(change.interest ? { interest_percent: change.interest.percent, interest_grace_days: change.interest.graceDays, interest_updated_at: now } : {}),
+  }));
+  const client = getSupabaseServerClient();
+  for (let start = 0; start < rows.length; start += 500) {
+    const { error } = await client.from(TABLE).upsert(rows.slice(start, start + 500), { onConflict: 'sap_customer_number' });
+    if (error) throw new Error('Unable to save the discount and interest settings');
+  }
+  await audit('payment_terms_assigned', { customers: unique.length, ...change }, actor);
 }
 
-/** Takes the rule away from these customers, so they go back to "add settings". */
-export function removeRule(customers: string[], actor?: { id: string; username: string }) {
-  const unique = new Set(customers);
-  return change((current, now) => ({
-    customers: Object.fromEntries(Object.entries(current.customers).filter(([number]) => !unique.has(number))), updatedAt: now,
-  }), { removed: unique.size }, actor);
+/** Takes the discount and/or the interest away from these customers, so they show "Add settings" again. */
+export async function removeRules(customers: string[], sections: Section[], actor?: { id: string; username: string }) {
+  const unique = [...new Set(customers)];
+  const now = new Date().toISOString();
+  const patch = {
+    updated_at: now, updated_by: actor?.username ?? null,
+    ...(sections.includes('discount') ? { discount_percent: null, discount_updated_at: null } : {}),
+    ...(sections.includes('interest') ? { interest_percent: null, interest_grace_days: null, interest_updated_at: null } : {}),
+  };
+  const client = getSupabaseServerClient();
+  for (let start = 0; start < unique.length; start += 200) {
+    const { error } = await client.from(TABLE).update(patch).in('sap_customer_number', unique.slice(start, start + 200));
+    if (error) throw new Error('Unable to remove the discount and interest settings');
+  }
+  await audit('payment_terms_removed', { customers: unique.length, sections }, actor);
 }

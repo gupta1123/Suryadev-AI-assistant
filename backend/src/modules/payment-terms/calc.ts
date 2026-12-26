@@ -3,14 +3,17 @@
 
 export type Payment = { date: string; amount: number };
 
-/** What one customer is entitled to / charged. Percentages are whole or two-decimal numbers, e.g. 2 means 2%. */
+/**
+ * What one customer is entitled to / charged. Percentages are whole or two-decimal numbers, e.g. 2 means 2%.
+ * The discount and the interest are separate settings: null means that one is not set for this customer yet.
+ */
 export type TermsRule = {
   /** Discount on money paid on or before the due date. */
-  discountPercent: number;
+  discountPercent: number | null;
   /** Simple interest per year on money paid after the due date (and on unpaid money past it). */
-  interestPercent: number;
-  /** Days after the due date with no interest. Interest then counts only the days beyond them. */
-  graceDays: number;
+  interestPercent: number | null;
+  /** Days after the due date with no interest. Interest then counts only the days beyond them. Only used with interest. */
+  graceDays: number | null;
 };
 
 export type LedgerInvoice = {
@@ -53,10 +56,13 @@ export type Assessment = {
   daysOverdue: number;
   review: string | null;
   paymentTerms: string;
-  assigned: boolean;
+  /** Whether the discount, and the interest, are set for this customer. */
+  discountSet: boolean;
+  interestSet: boolean;
   rule: TermsRule | null;
-  /** Null when no rule is set for the customer. */
+  /** Null when the discount is not set for the customer. */
   discount: { amount: number; working: string; /** What could still be earned if the balance is paid by the due date. */ stillPossible: number } | null;
+  /** Null when the interest is not set for the customer. */
   interest: { charged: number; chargedWorking: string; estimate: number; estimateWorking: string } | null;
 };
 
@@ -93,30 +99,37 @@ export function assess(invoice: LedgerInvoice, rule: TermsRule | null, today: st
 
   let discount: Assessment['discount'] = null;
   let interest: Assessment['interest'] = null;
-  if (rule && due && status !== 'settled_other') {
-    const amount = round2((paidOnTime * rule.discountPercent) / 100);
-    discount = {
-      amount,
-      working: amount > 0 ? `${rupees(paidOnTime)} paid by the due date × ${percent(rule.discountPercent)} = ${rupees(amount)}` : '',
-      stillPossible: outstanding > 0 && due >= today ? round2((outstanding * rule.discountPercent) / 100) : 0,
-    };
-    const pieces = late.map((payment) => ({ payment, days: daysBetween(due, payment.date) - rule.graceDays }))
-      .filter((piece) => piece.days > 0 && rule.interestPercent > 0);
-    const charged = round2(pieces.reduce((sum, piece) => sum + interestOn(piece.payment.amount, rule.interestPercent, piece.days), 0));
-    const estimateDays = outstanding > 0 ? daysBetween(due, today) - rule.graceDays : 0;
-    const estimate = round2(outstanding > 0 && rule.interestPercent > 0 ? interestOn(outstanding, rule.interestPercent, estimateDays) : 0);
-    interest = {
-      charged,
-      chargedWorking: pieces.map((piece) => `${rupees(piece.payment.amount)} × ${percent(rule.interestPercent)} × ${piece.days} ÷ 365`).join(' + '),
-      estimate,
-      estimateWorking: estimate > 0 ? `${rupees(outstanding)} × ${percent(rule.interestPercent)} × ${estimateDays} ÷ 365` : '',
-    };
+  const discountRate = rule?.discountPercent ?? null;
+  const interestRate = rule?.interestPercent ?? null;
+  if (due && status !== 'settled_other') {
+    if (discountRate !== null) {
+      const amount = round2((paidOnTime * discountRate) / 100);
+      discount = {
+        amount,
+        working: amount > 0 ? `${rupees(paidOnTime)} paid by the due date × ${percent(discountRate)} = ${rupees(amount)}` : '',
+        stillPossible: outstanding > 0 && due >= today ? round2((outstanding * discountRate) / 100) : 0,
+      };
+    }
+    if (interestRate !== null) {
+      const grace = rule?.graceDays ?? 0;
+      const pieces = late.map((payment) => ({ payment, days: daysBetween(due, payment.date) - grace }))
+        .filter((piece) => piece.days > 0 && interestRate > 0);
+      const charged = round2(pieces.reduce((sum, piece) => sum + interestOn(piece.payment.amount, interestRate, piece.days), 0));
+      const estimateDays = outstanding > 0 ? daysBetween(due, today) - grace : 0;
+      const estimate = round2(outstanding > 0 && interestRate > 0 ? interestOn(outstanding, interestRate, estimateDays) : 0);
+      interest = {
+        charged,
+        chargedWorking: pieces.map((piece) => `${rupees(piece.payment.amount)} × ${percent(interestRate)} × ${piece.days} ÷ 365`).join(' + '),
+        estimate,
+        estimateWorking: estimate > 0 ? `${rupees(outstanding)} × ${percent(interestRate)} × ${estimateDays} ÷ 365` : '',
+      };
+    }
   }
 
   return {
     invoiceNumber: invoice.invoiceNumber, customerNumber: invoice.customerNumber, customerName: invoice.customerName,
     invoiceDate: invoice.invoiceDate, dueDate: due, invoiceAmount: round2(invoice.invoiceAmount), paidAmount: paid, outstanding,
     lastPaymentDate: payments.at(-1)?.date ?? null, status, paidOnTime, paidLate, lateDays, daysOverdue,
-    review: invoice.review, paymentTerms: invoice.paymentTerms, assigned: rule !== null, rule, discount, interest,
+    review: invoice.review, paymentTerms: invoice.paymentTerms, discountSet: discountRate !== null, interestSet: interestRate !== null, rule, discount, interest,
   };
 }

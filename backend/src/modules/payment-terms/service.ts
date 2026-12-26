@@ -45,7 +45,7 @@ export async function listTermsInvoices(days: number, waitMs = 20_000): Promise<
       cached = winner;
     }
   }
-  const rules = (await getRules()).customers;
+  const rules = await getRules();
   const rows = cached.rows.filter((row) => !isNeverRemind(row.customerNumber))
     .map((row) => assess(row, rules[row.customerNumber] ?? null, today))
     .sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') || a.invoiceNumber.localeCompare(b.invoiceNumber));

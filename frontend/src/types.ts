@@ -850,8 +850,8 @@ export type SapUnpaidInvoice = {
 };
 export type SapUnpaidResult = { since: string; checkedAt: string; invoices: SapUnpaidInvoice[] };
 
-/** A customer's discount and interest rule. */
-export type TermsRuleValues = { discountPercent: number; interestPercent: number; graceDays: number };
+/** A customer's discount and interest settings. Each is null when not set; they are set separately. */
+export type TermsRuleValues = { discountPercent: number | null; interestPercent: number | null; graceDays: number | null };
 
 export type TermsStatus = 'paid_on_time' | 'paid_late' | 'part_paid' | 'not_due' | 'overdue' | 'settled_other' | 'no_due_date';
 
@@ -862,7 +862,7 @@ export type TermsInvoice = {
   invoiceAmount: number; paidAmount: number; outstanding: number; lastPaymentDate: string | null;
   status: TermsStatus; paidOnTime: number; paidLate: number; lateDays: number; daysOverdue: number;
   review: string | null; paymentTerms: string;
-  assigned: boolean; rule: TermsRuleValues | null;
+  discountSet: boolean; interestSet: boolean; rule: TermsRuleValues | null;
   discount: { amount: number; working: string; stillPossible: number } | null;
   interest: { charged: number; chargedWorking: string; estimate: number; estimateWorking: string } | null;
 };

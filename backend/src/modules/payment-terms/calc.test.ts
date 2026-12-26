@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assess, daysBetween, type LedgerInvoice, type TermsRule } from './calc.js';
 import { assembleLedger } from './ledger.js';
-import { parseRules } from './rules.js';
+import { rowsToRules } from './rules.js';
 
 const rule: TermsRule = { discountPercent: 2, interestPercent: 18, graceDays: 0 };
 const invoice = (over: Partial<LedgerInvoice> = {}): LedgerInvoice => ({
@@ -56,7 +56,8 @@ test('unpaid past the due date shows an estimate; not yet due shows what could s
 
 test('a customer with no rule gets the timing but no amounts', () => {
   const row = assess(invoice({ payments: [{ date: '2026-12-18', amount: 100_000 }] }), null, '2026-12-20');
-  assert.equal(row.assigned, false);
+  assert.equal(row.discountSet, false);
+  assert.equal(row.interestSet, false);
   assert.equal(row.discount, null);
   assert.equal(row.interest, null);
   assert.equal(row.status, 'paid_late');
@@ -126,8 +127,23 @@ test('reading SAP lines: cleared with no payment document is settled another way
   assert.match(a.review!, /₹1,000 received from this customer is not yet matched/);
 });
 
-test('saved rules: bad entries are ignored and nothing stored means no customers', () => {
-  assert.deepEqual(parseRules(undefined).customers, {});
-  const parsed = parseRules({ customers: { '510001': { discountPercent: 2, interestPercent: 18, graceDays: 0, updatedAt: 'x' }, '510002': { discountPercent: 'lots' } } });
-  assert.deepEqual(Object.keys(parsed.customers), ['510001']);
+test('discount and interest are separate: only the one that is set shows an amount', () => {
+  const paidLate = invoice({ payments: [{ date: '2026-12-18', amount: 100_000 }] });
+  const discountOnly = assess(paidLate, { discountPercent: 2, interestPercent: null, graceDays: null }, '2026-12-20');
+  assert.equal(discountOnly.discountSet, true);
+  assert.equal(discountOnly.interestSet, false);
+  assert.equal(discountOnly.interest, null);
+  const interestOnly = assess(paidLate, { discountPercent: null, interestPercent: 18, graceDays: 0 }, '2026-12-20');
+  assert.equal(interestOnly.discount, null);
+  assert.equal(interestOnly.interest!.charged, 493.15);
+});
+
+test('stored rows become rules; a customer with neither setting is left out, and interest keeps its grace days', () => {
+  assert.deepEqual(rowsToRules([]), {});
+  const rules = rowsToRules([
+    { sap_customer_number: '1', discount_percent: '2.00', interest_percent: null, interest_grace_days: null },
+    { sap_customer_number: '2', discount_percent: null, interest_percent: 18, interest_grace_days: 3 },
+    { sap_customer_number: '3', discount_percent: null, interest_percent: null, interest_grace_days: null },
+  ]);
+  assert.deepEqual(rules, { '1': { discountPercent: 2, interestPercent: null, graceDays: null }, '2': { discountPercent: null, interestPercent: 18, graceDays: 3 } });
 });
