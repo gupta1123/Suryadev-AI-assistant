@@ -633,6 +633,8 @@ export type AppRoute =
   | { page: 'paymentDemo' }
   | { page: 'paymentDemoInvoice'; invoiceNumber: string }
   | { page: 'paymentFollowUp'; caseId: number }
+  | { page: 'discounts' }
+  | { page: 'interest' }
   | { page: 'settings' };
 
 export type CustomerContact = {
@@ -847,3 +849,24 @@ export type SapUnpaidInvoice = {
   customerUnmatched: number;
 };
 export type SapUnpaidResult = { since: string; checkedAt: string; invoices: SapUnpaidInvoice[] };
+
+/** A customer's discount and interest rule. */
+export type TermsRuleValues = { discountPercent: number; interestPercent: number; graceDays: number };
+
+export type TermsStatus = 'paid_on_time' | 'paid_late' | 'part_paid' | 'not_due' | 'overdue' | 'settled_other' | 'no_due_date';
+
+/** One invoice with what was paid and when, and the discount or interest its customer's rule gives (null when no rule is set). */
+export type TermsInvoice = {
+  invoiceNumber: string; customerNumber: string; customerName: string;
+  invoiceDate: string | null; dueDate: string | null;
+  invoiceAmount: number; paidAmount: number; outstanding: number; lastPaymentDate: string | null;
+  status: TermsStatus; paidOnTime: number; paidLate: number; lateDays: number; daysOverdue: number;
+  review: string | null; paymentTerms: string;
+  assigned: boolean; rule: TermsRuleValues | null;
+  discount: { amount: number; working: string; stillPossible: number } | null;
+  interest: { charged: number; chargedWorking: string; estimate: number; estimateWorking: string } | null;
+};
+
+export type TermsList = { ready: boolean; checkedAt: string | null; today: string; days: number; rows: TermsInvoice[] };
+
+export type TermsCustomer = { customerNumber: string; name: string; rule: TermsRuleValues | null };

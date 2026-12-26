@@ -6,6 +6,7 @@ import { MaterialsTab } from '../components/settings/MaterialsTab';
 import { buildIssues, type TabId } from '../components/settings/health';
 import { OverviewTab } from '../components/settings/OverviewTab';
 import { RemindersTab } from '../components/settings/RemindersTab';
+import { TermsTab } from '../components/settings/TermsTab';
 import { Pill } from '../components/settings/ui';
 import { apiRequest } from '../lib/api';
 import { toMessage } from '../lib/format';
@@ -25,6 +26,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'customers', label: 'Customer messaging' },
   { id: 'materials', label: 'Products' },
   { id: 'reminders', label: 'Reminder timing' },
+  { id: 'terms', label: 'Discount & interest' },
   { id: 'connections', label: 'Connections & templates' },
 ];
 
@@ -170,6 +172,7 @@ export function SettingsPage({
             <CustomersTab messaging={messaging} messagingError={messagingError} onReload={load} />
           )}
           {activeTab === 'reminders' && <RemindersTab paymentConfig={paymentConfig} onSaved={load} />}
+          {activeTab === 'terms' && <TermsTab />}
           {activeTab === 'materials' && <MaterialsTab />}
           {activeTab === 'connections' && (
             <ConnectionsTab

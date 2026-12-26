@@ -7,7 +7,7 @@ import type {
 } from '../../types';
 import type { Tone } from './ui';
 
-export type TabId = 'overview' | 'customers' | 'materials' | 'reminders' | 'connections';
+export type TabId = 'overview' | 'customers' | 'materials' | 'reminders' | 'terms' | 'connections';
 
 export type Issue = {
   id: string;

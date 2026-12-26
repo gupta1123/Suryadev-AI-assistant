@@ -1871,3 +1871,19 @@ button.ov-row:hover { background: var(--st-soft); }
 /* Switch rows inside a settings card: title on the left, switch on the right, like the Automatic start card. */
 .st-card__body .cp-row__head { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
 .st-card__body .cp-row:first-child { padding-top: 0; }
+
+/* Early-payment discounts, late-payment interest and their settings tab. */
+.tm-amount { display: block; color: #1a1714; font-size: .86rem; }
+.tm-amount--soft { color: #6b645b; font-weight: 600; }
+.tm-gap { margin-top: 8px; }
+.tm-none { color: #8a8379; font-size: .78rem; }
+.tm-add { padding: 0; border: 0; background: none; color: #c2570c; font: inherit; font-size: .78rem; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.tm-review { color: #9a3412; }
+.tm-wait { margin: 18px 0 0; color: #6b645b; font-size: .75rem; }
+.tm-foot { margin: 12px 20px 16px; font-size: .72rem; }
+.list-section > .tm-foot { margin: 12px 0 0; }
+.tm-rules { margin: 0 0 10px; padding-left: 18px; color: #3f3a33; font-size: .8rem; line-height: 1.6; }
+.tm-form { display: grid; grid-template-columns: repeat(3, minmax(0, 200px)); gap: 14px; margin-bottom: 8px; }
+.tm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.tm-paste { width: 100%; margin: 6px 0 8px; padding: 8px 10px; border: 1px solid #e2ddd4; border-radius: 8px; font: inherit; font-size: .78rem; }
+@media (max-width: 700px) { .tm-form { grid-template-columns: 1fr; } }

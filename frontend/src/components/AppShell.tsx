@@ -1,20 +1,22 @@
-import { BadgeIndianRupee, FileText, Home, LogOut, Settings, Users, type LucideIcon } from 'lucide-react';
+import { BadgeIndianRupee, BadgePercent, FileText, Home, Hourglass, LogOut, Settings, Users, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import logoImg from '../assets/suryadev-logo.jpg';
 import type { AdminUser, AppRoute } from '../types';
 
-type NavItem = { path: string; label: string; short: string; icon: LucideIcon; pages: AppRoute['page'][] };
+type NavItem = { path: string; label: string; short: string; icon: LucideIcon; pages: AppRoute['page'][]; /** Left out of the compact phone bar, which has room for five. */ desktopOnly?: boolean };
 
 const HOME_NAV: NavItem = { path: '/', label: 'Home', short: 'Home', icon: Home, pages: ['overview'] };
 const DAILY_WORK_NAV: NavItem[] = [
   { path: '/documents', label: 'Documents', short: 'Documents', icon: FileText, pages: ['deliveries', 'delivery'] },
   { path: '/payments', label: 'Payment followup', short: 'Followup', icon: BadgeIndianRupee, pages: ['paymentFollowUps', 'paymentFollowUp', 'paymentDemo', 'paymentDemoInvoice'] },
+  { path: '/discounts', label: 'Early-payment discounts', short: 'Discounts', icon: BadgePercent, pages: ['discounts'], desktopOnly: true },
+  { path: '/interest', label: 'Late-payment interest', short: 'Interest', icon: Hourglass, pages: ['interest'], desktopOnly: true },
 ];
 const MANAGEMENT_NAV: NavItem[] = [
   { path: '/customers', label: 'Customers', short: 'Customers', icon: Users, pages: ['customers', 'customer'] },
 ];
 // Mobile keeps one compact row, in the same order as the desktop groups.
-const MAIN_NAV: NavItem[] = [HOME_NAV, ...DAILY_WORK_NAV, ...MANAGEMENT_NAV];
+const MAIN_NAV: NavItem[] = [HOME_NAV, ...DAILY_WORK_NAV, ...MANAGEMENT_NAV].filter((item) => !item.desktopOnly);
 const SETTINGS_NAV: NavItem = { path: '/settings', label: 'Settings', short: 'Settings', icon: Settings, pages: ['settings'] };
 
 export function AppShell({

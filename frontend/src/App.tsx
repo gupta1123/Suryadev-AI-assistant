@@ -19,6 +19,7 @@ import { CustomersPage } from './pages/CustomersPage';
 import { CustomerDetailPage } from './pages/CustomerDetailPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { PaymentFollowUpsPage } from './pages/PaymentFollowUpsPage';
+import { EarlyDiscountsPage, LateInterestPage } from './pages/TermsPages';
 import { PaymentDemoPage } from './pages/PaymentDemoPage';
 import { PaymentDemoDetailPage } from './pages/PaymentDemoDetailPage';
 import { PaymentFollowUpDetailPage } from './pages/PaymentFollowUpDetailPage';
@@ -173,6 +174,10 @@ function Router({
       return <CustomerDetailPage {...shared} customerId={route.customerId} />;
     case 'paymentFollowUps':
       return <PaymentFollowUpsPage {...shared} />;
+    case 'discounts':
+      return <EarlyDiscountsPage {...shared} />;
+    case 'interest':
+      return <LateInterestPage {...shared} />;
     case 'paymentDemo':
       return <PaymentDemoPage {...shared} />;
     case 'paymentDemoInvoice':
@@ -219,6 +224,8 @@ function parseRoute(rawPath: string): AppRoute {
   if (/^\/payments\/test\/?$/.test(pathname)) return { page: 'paymentDemo' };
   const demoMatch = match(/^\/payments\/test\/([A-Za-z0-9]{1,20})\/?$/);
   if (demoMatch) return { page: 'paymentDemoInvoice', invoiceNumber: demoMatch[1]! };
+  if (/^\/discounts\/?$/.test(pathname)) return { page: 'discounts' };
+  if (/^\/interest\/?$/.test(pathname)) return { page: 'interest' };
   if (/^\/settings\/?$/.test(pathname)) return { page: 'settings' };
   return { page: 'overview' };
 }
