@@ -79,6 +79,8 @@ export function interestOn(amount: number, ratePercent: number, days: number): n
   return days > 0 ? (amount * ratePercent * days) / 100 / 365 : 0;
 }
 
+const dayCount = (days: number) => `${days} ${days === 1 ? 'day' : 'days'}`;
+
 export function assess(invoice: LedgerInvoice, rule: TermsRule | null, today: string): Assessment {
   const due = invoice.dueDate;
   const payments = [...invoice.payments].sort((a, b) => a.date.localeCompare(b.date));
@@ -119,9 +121,9 @@ export function assess(invoice: LedgerInvoice, rule: TermsRule | null, today: st
       const estimate = round2(outstanding > 0 && interestRate > 0 ? interestOn(outstanding, interestRate, estimateDays) : 0);
       interest = {
         charged,
-        chargedWorking: pieces.map((piece) => `${rupees(piece.payment.amount)} × ${percent(interestRate)} × ${piece.days} ÷ 365`).join(' + '),
+        chargedWorking: pieces.map((piece) => `${rupees(piece.payment.amount)} × ${percent(interestRate)} × ${dayCount(piece.days)} ÷ 365`).join(' + '),
         estimate,
-        estimateWorking: estimate > 0 ? `${rupees(outstanding)} × ${percent(interestRate)} × ${estimateDays} ÷ 365` : '',
+        estimateWorking: estimate > 0 ? `${rupees(outstanding)} × ${percent(interestRate)} × ${dayCount(estimateDays)} ÷ 365` : '',
       };
     }
   }

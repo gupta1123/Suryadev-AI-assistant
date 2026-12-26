@@ -6,6 +6,12 @@ export function formatCurrency(amount: number, currency = 'INR'): string {
   }).format(amount);
 }
 
+/** Rupees for lists: whole amounts without ".00", anything else with two decimals. */
+export function formatRupees(amount: number): string {
+  const rounded = Math.round((amount + Number.EPSILON) * 100) / 100;
+  return `₹${rounded.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(rounded) ? 0 : 2, maximumFractionDigits: 2 })}`;
+}
+
 export function formatDateTime(value?: string | null): string {
   if (!value) return '—';
   const date = new Date(value);

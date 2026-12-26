@@ -25,7 +25,7 @@ test('paid in full 10 days late: 493.15 debit note and no discount', () => {
   assert.equal(row.lateDays, 10);
   assert.equal(row.discount!.amount, 0);
   assert.equal(row.interest!.charged, 493.15);
-  assert.match(row.interest!.chargedWorking, /₹1,00,000 × 18% × 10 ÷ 365/);
+  assert.match(row.interest!.chargedWorking, /₹1,00,000 × 18% × 10 days ÷ 365/);
 });
 
 test('split payment: the on-time part earns the discount, only the late part earns interest', () => {

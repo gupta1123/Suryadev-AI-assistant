@@ -9,8 +9,8 @@ const HOME_NAV: NavItem = { path: '/', label: 'Home', short: 'Home', icon: Home,
 const DAILY_WORK_NAV: NavItem[] = [
   { path: '/documents', label: 'Documents', short: 'Documents', icon: FileText, pages: ['deliveries', 'delivery'] },
   { path: '/payments', label: 'Payment followup', short: 'Followup', icon: BadgeIndianRupee, pages: ['paymentFollowUps', 'paymentFollowUp', 'paymentDemo', 'paymentDemoInvoice'] },
-  { path: '/discounts', label: 'Early-payment discounts', short: 'Discounts', icon: BadgePercent, pages: ['discounts'], desktopOnly: true },
-  { path: '/interest', label: 'Late-payment interest', short: 'Interest', icon: Hourglass, pages: ['interest'], desktopOnly: true },
+  { path: '/discounts', label: 'Early discounts', short: 'Discounts', icon: BadgePercent, pages: ['discounts'], desktopOnly: true },
+  { path: '/interest', label: 'Late interest', short: 'Interest', icon: Hourglass, pages: ['interest'], desktopOnly: true },
 ];
 const MANAGEMENT_NAV: NavItem[] = [
   { path: '/customers', label: 'Customers', short: 'Customers', icon: Users, pages: ['customers', 'customer'] },
