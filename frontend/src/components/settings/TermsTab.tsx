@@ -44,8 +44,6 @@ export function TermsTab() {
     && (!discountFilter || (discountFilter === 'set') === hasDiscount(item))
     && (!interestFilter || (interestFilter === 'set') === hasInterest(item))), [customers, search, discountFilter, interestFilter]);
   const pagination = usePagination(rows, 'terms-customers', `${search}|${discountFilter}|${interestFilter}`);
-  const discountCount = customers.filter(hasDiscount).length;
-  const interestCount = customers.filter(hasInterest).length;
 
   // Choosing a single customer shows the rates they already have, ready to change.
   useEffect(() => {
@@ -121,15 +119,6 @@ export function TermsTab() {
 
   return (
     <div className="st-stack">
-      <Card title="Discount and interest for each customer" description="The discount and the interest are set separately, so a customer can have one, both or neither. Only customers with a setting show amounts on the matching page.">
-        <ul className="tm-rules">
-          <li><strong>Discount</strong> is a percentage of the money paid on or before the due date in SAP. It shows on the Early-payment discounts page.</li>
-          <li><strong>Interest</strong> is simple interest per year on money paid after the due date, counted by the day over 365. It shows on the Late-payment interest page.</li>
-          <li><strong>Grace days</strong> belong to the interest: days after the due date with no interest. Interest then counts only the days beyond them.</li>
-        </ul>
-        <p className="st-muted">{discountCount} of {customers.length} customers have a discount set. {interestCount} have interest set.</p>
-      </Card>
-
       <Card title={picked.size === 0 ? 'Choose customers' : `${who(picked.size)} chosen`}
         description={picked.size === 0 ? 'Tick customers in the list below, or paste customer numbers. Then set the discount, the interest, or both, each with its own button.' : 'Set the discount and the interest separately. A setting you do not apply is left as it was.'}>
         <div className="tm-sections">
